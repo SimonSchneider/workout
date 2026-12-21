@@ -4,6 +4,10 @@ A strength workout log that runs entirely in the browser. It works offline,
 stores everything on the device, and has no runtime dependencies and no build
 step: plain HTML, CSS and JavaScript modules.
 
+An optional Go server keeps several devices in step. It is one binary with
+the web app compiled in, a SQLite file for storage, and sign-in through any
+OpenID Connect provider. Its only dependency is the SQLite driver.
+
 ## Using it
 
 1. **Start workout**, pick an exercise.
@@ -24,6 +28,11 @@ on the home screen save and restore all data as a JSON file.
 
 Weights are in kg; a weight of 0 is shown as bodyweight (BW).
 
+When the app is served by the Go server, the home screen also shows
+*Sign in to sync*. Once signed in, changes are sent a moment after you make
+them and fetched whenever the app is opened. Without a connection the app
+works as usual and catches up later.
+
 ## Running it
 
 ```sh
@@ -35,6 +44,42 @@ To use it on a phone, host the folder on any static host with HTTPS (the
 service worker and "Add to Home Screen" need a secure origin). All paths are
 relative, so it works from a sub-path such as GitHub Pages.
 
+## Running the server
+
+```sh
+go build ./cmd/workout   # one binary, web app included (Go 1.26+)
+go test ./...
+```
+
+It is configured with environment variables:
+
+| Variable | Meaning |
+| --- | --- |
+| `WORKOUT_URL` | Public address, e.g. `https://workout.example.com` (required) |
+| `WORKOUT_OIDC_ISSUER` | Issuer URL of your OpenID Connect provider (required) |
+| `WORKOUT_OIDC_CLIENT_ID` | Client id registered there (required) |
+| `WORKOUT_OIDC_CLIENT_SECRET` | Client secret; leave empty for a public client (PKCE only) |
+| `WORKOUT_ADDR` | Listen address, default `:8080` |
+| `WORKOUT_DB` | Database file, default `workout.db` |
+
+At the provider (Pocket ID, Authelia, Keycloak, Google, ...) register
+`<WORKOUT_URL>/auth/callback` as the redirect URI. Put the server behind a
+reverse proxy that provides HTTPS.
+
+Everyone the provider lets through gets their own, separate account, so
+limit who may use the client at the provider. Back up by copying the
+database file; moving that file to another host moves all accounts.
+
+To try it locally without a real provider, `tools/fake-oidc.js` signs
+everyone in as one made-up user:
+
+```sh
+node tools/fake-oidc.js &
+WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
+  WORKOUT_OIDC_ISSUER=http://localhost:8082 WORKOUT_OIDC_CLIENT_ID=workout \
+  go run ./cmd/workout
+```
+
 ## Layout
 
 | File | What it does |
@@ -44,13 +89,17 @@ relative, so it works from a sub-path such as GitHub Pages.
 | `src/logic.js` | All inference, as pure functions (tested) |
 | `src/store.js` | Record store with the sync surface (tested) |
 | `src/idb.js` | IndexedDB persistence adapter |
+| `src/sync.js` | Sync client: push pending records, pull changes (tested) |
 | `src/dom.js` | Ten-line element helper used instead of a framework |
 | `sw.js`, `manifest.webmanifest` | Offline cache and installability |
+| `web.go` | Embeds the files above into the Go binary |
+| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite |
+| `tools/serve.js`, `tools/fake-oidc.js` | Development only: static server, stand-in sign-in provider |
 
 ## Data model and sync
 
-Nothing talks to a server yet, but the data is shaped so that it can.
-Everything is a record in one IndexedDB store:
+The app never needs the server, and the data is shaped so that syncing is
+cheap. Everything is a record in one IndexedDB store:
 
 ```js
 { id, type, updatedAt, deleted, dirty, ...fields }
@@ -63,15 +112,24 @@ exercise { name }
 - **Ids never collide.** Sessions and sets get random UUIDs. Exercise ids come from the name (`ex-bench-press`), so the same exercise created offline on two devices merges into one.
 - **Deletes are tombstones** (`deleted: true`), so they can propagate.
 - **`dirty`** marks records changed locally and not yet pushed.
-- **Conflicts** resolve per record: the latest `updatedAt` wins, and a delete wins a tie.
+- **Conflicts** resolve per record: the latest `updatedAt` wins, and a delete wins a tie. The server applies the same rule.
 
-A sync client needs three store methods, all already implemented and tested:
+The whole sync API is one call, used by `src/sync.js`:
 
-```js
-const batch = store.pending();   // 1. push these to the server
-store.markSynced(batch);         // 2. on success (skips records edited mid-push)
-store.merge(recordsFromServer);  // 3. apply what the server sent back
+```
+POST /api/sync   { scope, cursor, records }  ->  { scope, cursor, records, more }
 ```
 
-The server side can be as small as "keep the newest version of each record
-per user, return everything changed since cursor X".
+The client sends its dirty records and the cursor from last time. The server
+keeps the newest version of each record per user, numbers every accepted
+write, and answers with everything numbered after the cursor.
+
+`scope` names one database and one user. If it is not what the device last
+synced with (first sync, a server set up afresh, another account), the
+server answers 409 with the right scope and the device starts over: it sends
+all of its records and pulls everything. So an empty server is filled from
+the device, and signing in on a new hostname brings all workouts along.
+
+Known limits: signing in with a second account on the same device merges
+that device's workouts into the second account as well; and two edits of the
+same record in the same millisecond on two devices can leave them different.

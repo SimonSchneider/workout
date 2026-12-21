@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { createStore } from './store.js';
 import { idbAdapter } from './idb.js';
+import { createSync } from './sync.js';
 import * as L from './logic.js';
 
 const WEIGHT_STEP = 2.5;
@@ -9,6 +10,9 @@ const REST_DEFAULT = 120;
 const REST_HIDE_AFTER = 15 * 60 * 1000;
 const STALE_AFTER = 4 * 60 * 60 * 1000; // an unfinished workout this old is closed
 const REST_KEY = 'workout.restTarget';
+const SYNC_KEY = 'workout.sync'; // which server and account, and how far sync got
+const ACCOUNT_KEY = 'workout.account'; // 'in' or 'out': what the server said last
+const SYNC_DELAY = 2000; // wait this long after a change before syncing
 
 const root = document.getElementById('app');
 const store = createStore(idbAdapter('workout'));
@@ -131,6 +135,85 @@ function importData() {
     }
   });
   input.click();
+}
+
+// ---- sync ---------------------------------------------------------------
+
+// The app is complete without a server. When the Go backend serves it,
+// api/sync answers, and the home screen offers sign-in and shows sync state.
+// On plain static hosting none of this shows up.
+
+const syncer = createSync({
+  store,
+  fetch: (...args) => fetch(...args),
+  state: {
+    get: () => {
+      try {
+        return JSON.parse(localStorage.getItem(SYNC_KEY));
+      } catch {
+        return null;
+      }
+    },
+    set: (value) => localStorage.setItem(SYNC_KEY, JSON.stringify(value)),
+  },
+});
+
+const sync = {
+  account: localStorage.getItem(ACCOUNT_KEY), // 'in', 'out', or null when no server is known
+  failed: false, // the last attempt did not get through
+  absent: false, // this host has no sync server
+  timer: null,
+};
+
+function setAccount(value) {
+  sync.account = value;
+  localStorage.setItem(ACCOUNT_KEY, value);
+}
+
+async function syncNow() {
+  clearTimeout(sync.timer);
+  if (sync.absent) return;
+  const result = await syncer.sync();
+  sync.failed = false;
+  if (result === 'ok') setAccount('in');
+  else if (result === 'signed-out') setAccount('out');
+  else if (result === 'unavailable' && !sync.account) sync.absent = true;
+  else sync.failed = true;
+  paintSync();
+}
+
+function syncSoon() {
+  if (sync.account !== 'in' || !store.pending().length) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(syncNow, SYNC_DELAY);
+}
+
+async function signOut() {
+  try {
+    await fetch('auth/logout', { method: 'POST' });
+  } catch {
+    return toast('Signing out needs a connection');
+  }
+  setAccount('out');
+  paintSync();
+}
+
+function syncLine() {
+  if (!sync.account) return [];
+  if (sync.account === 'out') {
+    return [h('button', { class: 'link', onclick: () => location.assign('auth/login') }, 'Sign in to sync')];
+  }
+  const waiting = store.pending().length;
+  const text = waiting
+    ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} waiting to sync`
+    : sync.failed
+      ? 'Can’t reach the sync server'
+      : 'Synced';
+  return [h('span', {}, text), h('button', { class: 'link', onclick: signOut }, 'Sign out')];
+}
+
+function paintSync() {
+  root.querySelector('.sync')?.replaceChildren(...syncLine());
 }
 
 // ---- rest timer, sound, wake lock ------------------------------------
@@ -413,8 +496,13 @@ function homeView(active) {
     h(
       'footer',
       { class: 'foot' },
-      h('button', { class: 'link', onclick: exportData }, 'Export backup'),
-      h('button', { class: 'link', onclick: importData }, 'Import backup'),
+      h('div', { class: 'sync', role: 'status' }, syncLine()),
+      h(
+        'div',
+        { class: 'foot-links' },
+        h('button', { class: 'link', onclick: exportData }, 'Export backup'),
+        h('button', { class: 'link', onclick: importData }, 'Import backup'),
+      ),
     ),
   );
 }
@@ -765,6 +853,7 @@ async function boot() {
   closeStaleSessions();
 
   store.subscribe(render);
+  store.subscribe(syncSoon);
   // Keep other open tabs in step: they reload from disk once a write has landed.
   store.onSaved = () => tabs?.postMessage('saved');
   tabs?.addEventListener('message', () => store.load().catch(() => {}));
@@ -772,9 +861,12 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     syncWakeLock(ui.keepAwake);
     tick();
+    if (document.visibilityState === 'visible' && sync.account === 'in') syncNow();
   });
+  window.addEventListener('online', () => sync.account === 'in' && syncNow());
   setInterval(tick, 500);
   render();
+  syncNow();
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

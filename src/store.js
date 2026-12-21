@@ -8,7 +8,8 @@
 // - dirty marks "changed locally, not yet pushed"
 // - conflicts resolve per record, last write (updatedAt) wins
 //
-// A sync client only needs pending() / markSynced() / merge().
+// A sync client (src/sync.js) needs pending() / markSynced() / merge(), plus
+// saved() to know its work reached storage and markAllDirty() to start over.
 
 function randomId() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
@@ -24,6 +25,7 @@ export function createStore(adapter, { now = Date.now, uuid = randomId } = {}) {
   const records = new Map();
   const listeners = new Set();
   let byType = new Map();
+  let writes = Promise.resolve(true); // false once a write has failed
 
   const store = {
     onError: (err) => console.error('workout: failed to persist', err),
@@ -97,7 +99,22 @@ export function createStore(adapter, { now = Date.now, uuid = randomId } = {}) {
         // Skip anything edited again while the push was in flight.
         if (cur?.dirty && cur.updatedAt === p.updatedAt) out.push({ ...cur, dirty: false });
       }
-      if (out.length) commit(out);
+      // Nothing a view shows has changed, so subscribers are not told.
+      if (out.length) commit(out, { quiet: true });
+    },
+
+    /** Queue every record for pushing again, e.g. to fill a new server. */
+    markAllDirty() {
+      const out = [...records.values()].filter((r) => !r.dirty).map((r) => ({ ...r, dirty: true }));
+      if (out.length) commit(out, { quiet: true });
+    },
+
+    /**
+     * Resolves once every change made so far has been handed to storage:
+     * true if all writes since the store was created succeeded.
+     */
+    saved() {
+      return writes;
     },
 
     /**
@@ -137,13 +154,20 @@ export function createStore(adapter, { now = Date.now, uuid = randomId } = {}) {
     for (const fn of listeners) fn();
   }
 
-  function commit(list) {
+  function commit(list, { quiet = false } = {}) {
     for (const r of list) records.set(r.id, r);
-    Promise.resolve()
-      .then(() => adapter.put(list))
-      .then(() => store.onSaved(list))
-      .catch((err) => store.onError(err));
-    changed();
+    writes = writes.then(async (ok) => {
+      try {
+        await adapter.put(list);
+        store.onSaved(list);
+        return ok;
+      } catch (err) {
+        store.onError(err);
+        return false;
+      }
+    });
+    if (quiet) byType = new Map();
+    else changed();
   }
 
   return store;

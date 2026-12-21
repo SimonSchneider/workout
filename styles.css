@@ -270,11 +270,21 @@ h2 {
 }
 
 .foot {
-  display: flex;
-  justify-content: center;
-  gap: 16px;
   margin-top: auto;
   padding-top: 20px;
+}
+
+.foot-links,
+.sync {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+}
+
+.sync {
+  color: var(--muted);
+  font-size: 15px;
 }
 
 /* ---- rest timer ---- */

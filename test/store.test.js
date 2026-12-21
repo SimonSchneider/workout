@@ -86,6 +86,37 @@ test('markSynced clears dirty, except for records edited mid-push', () => {
   assert.equal(store.get(a.id).dirty, false);
 });
 
+test('markSynced and markAllDirty do not wake subscribers', () => {
+  const { store } = setup();
+  const a = store.put('set', { weight: 60 });
+  let calls = 0;
+  store.subscribe(() => calls++);
+
+  store.markSynced([a]);
+  assert.equal(store.pending().length, 0);
+  store.markAllDirty();
+  assert.deepEqual(store.pending(), [a]);
+  assert.deepEqual(store.all('set'), [a], 'lists are rebuilt even without a notification');
+  assert.equal(calls, 0);
+});
+
+test('saved resolves after the write, and reports a failed one', async () => {
+  const { store, adapter } = setup();
+  const a = store.put('set', { weight: 60 });
+  assert.equal(adapter.saved.size, 0, 'writes are asynchronous');
+  assert.equal(await store.saved(), true);
+  assert.deepEqual(adapter.saved.get(a.id), a);
+
+  const errors = [];
+  store.onError = (err) => errors.push(err.message);
+  adapter.put = async () => {
+    throw new Error('disk full');
+  };
+  store.put('set', { weight: 70 });
+  assert.equal(await store.saved(), false);
+  assert.deepEqual(errors, ['disk full']);
+});
+
 test('merge: last write wins, deletes win ties, result is clean', () => {
   const { store } = setup();
   const a = store.put('set', { weight: 60 }); // updatedAt 1000

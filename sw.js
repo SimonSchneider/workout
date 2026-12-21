@@ -17,6 +17,7 @@ const SHELL = [
   'src/idb.js',
   'src/logic.js',
   'src/store.js',
+  'src/sync.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -39,7 +40,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== location.origin) return;
+  // The backend's sign-in and sync routes always go to the network.
+  const path = url.pathname.slice(new URL(self.registration.scope).pathname.length);
+  if (path.startsWith('api/') || path.startsWith('auth/')) return;
 
   const answer = caches.open(CACHE).then(async (cache) => {
     const cached = await cache.match(request, { ignoreSearch: true });
