@@ -70,6 +70,26 @@ Everyone the provider lets through gets their own, separate account, so
 limit who may use the client at the provider. Back up by copying the
 database file; moving that file to another host moves all accounts.
 
+### Docker
+
+```sh
+docker build -t workout .
+docker run -d --name workout -p 8080:8080 -v workout-data:/data \
+  -e WORKOUT_URL=https://workout.example.com \
+  -e WORKOUT_OIDC_ISSUER=https://id.example.com \
+  -e WORKOUT_OIDC_CLIENT_ID=... \
+  workout
+```
+
+The image is empty apart from the server binary and a list of root
+certificates (about 11 MB), so there is no operating system in it to keep
+patched. It runs as user 65532 and keeps the database in `/data`: a named
+volume works as is, a host directory must be writable by that user. If your
+sign-in provider uses a certificate from a private authority, mount that
+authority's certificate and point `SSL_CERT_FILE` at it.
+
+### Without a real provider
+
 To try it locally without a real provider, `tools/fake-oidc.js` signs
 everyone in as one made-up user:
 

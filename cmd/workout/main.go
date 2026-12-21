@@ -16,16 +16,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	workout "github.com/SimonSchneider/workout"
@@ -65,8 +69,26 @@ func main() {
 		Handler:           newApp(cfg, db, instance, workout.Web),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// On Ctrl-C or "docker stop": finish requests in flight, then close the
+	// database so nothing is left in its write-ahead log.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		wait, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		server.Shutdown(wait)
+	}()
+
 	log.Printf("workout: listening on %s, public address %s", cfg.addr, cfg.baseURL)
-	log.Fatal(server.ListenAndServe())
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		db.Close()
+		log.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		log.Fatal(err)
+	}
+	log.Print("workout: stopped")
 }
 
 func env(key, fallback string) string {
