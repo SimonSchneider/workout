@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../src/logic.js';
+
+// Build sessions and sets from a compact description:
+//   history([{ squat: ['40w x5', '60x5'] }, { bench: ['50x5'] }])
+// Each object is one session (oldest first); "w" marks a warm-up.
+function history(days) {
+  const sessions = [];
+  const sets = [];
+  let n = 0;
+  days.forEach((day, d) => {
+    const session = { id: `s${d + 1}`, startedAt: (d + 1) * 1e6, endedAt: (d + 1) * 1e6 + 5e5 };
+    sessions.push(session);
+    for (const [exerciseId, list] of Object.entries(day)) {
+      for (const text of list) {
+        const [, weight, w, reps] = text.match(/^([\d.]+)(w?)\s*x(\d+)$/);
+        n++;
+        sets.push({
+          id: `set${String(n).padStart(4, '0')}`,
+          sessionId: session.id,
+          exerciseId,
+          weight: Number(weight),
+          reps: Number(reps),
+          warmup: !!w,
+          at: session.startedAt + n,
+        });
+      }
+    }
+  });
+  return { sessions, sets };
+}
+
+const suggest = (h, exerciseId) =>
+  L.suggestSet({ ...h, sessionId: h.sessions.at(-1).id, exerciseId });
+const pick = ({ weight, reps, warmup }) => ({ weight, reps, warmup });
+
+test('exerciseId is stable across spelling variants', () => {
+  assert.equal(L.exerciseId('Bench Press'), 'ex-bench-press');
+  assert.equal(L.exerciseId('  bench   press '), 'ex-bench-press');
+  assert.equal(L.exerciseId('Knäböj'), 'ex-knaboj');
+  assert.equal(L.exerciseId('Pull-Up'), 'ex-pull-up');
+});
+
+test('a never-seen exercise starts with the empty bar as a working set', () => {
+  const h = history([{}]);
+  assert.deepEqual(pick(suggest(h, 'squat')), { weight: 20, reps: 8, warmup: false });
+});
+
+test('the first set repeats the first set of last time, warm-up included', () => {
+  const h = history([{ squat: ['40w x5', '50w x5', '60x5', '60x5'] }, {}]);
+  assert.deepEqual(pick(suggest(h, 'squat')), { weight: 40, reps: 5, warmup: true });
+});
+
+test('following last time set by set, into the working sets', () => {
+  const h = history([
+    { squat: ['40w x5', '50w x5', '60x5', '60x5'] },
+    { squat: ['40w x5', '50w x5'] },
+  ]);
+  assert.deepEqual(pick(suggest(h, 'squat')), { weight: 60, reps: 5, warmup: false });
+});
+
+test('after adding weight, the next set repeats the new weight', () => {
+  const h = history([
+    { squat: ['40w x5', '60x5', '60x5', '60x5'] },
+    { squat: ['40w x5', '62.5x5'] },
+  ]);
+  assert.deepEqual(pick(suggest(h, 'squat')), { weight: 62.5, reps: 5, warmup: false });
+});
+
+test('doing more sets than last time repeats the last set', () => {
+  const h = history([{ squat: ['60x5'] }, { squat: ['60x5'] }]);
+  assert.deepEqual(pick(suggest(h, 'squat')), { weight: 60, reps: 5, warmup: false });
+});
+
+test('uses the most recent session that had the exercise', () => {
+  const h = history([{ squat: ['60x5'] }, { squat: ['70x5'] }, { bench: ['50x5'] }, {}]);
+  assert.equal(suggest(h, 'squat').weight, 70);
+});
+
+test('warm-up is inferred from the weight when the user changes it', () => {
+  const h = history([{ squat: ['40w x5', '100x5'] }, {}]);
+  const ctx = suggest(h, 'squat');
+  assert.equal(L.inferWarmup({ ...ctx, weight: 60 }), true, 'well below working weight');
+  assert.equal(L.inferWarmup({ ...ctx, weight: 95 }), false, 'close to working weight');
+  assert.equal(L.inferWarmup({ ...ctx, weight: 102.5 }), false, 'above working weight');
+});
+
+test('nothing is a warm-up once a working set is done', () => {
+  const h = history([{ squat: ['40w x5', '100x5'] }, { squat: ['100x5'] }]);
+  const ctx = suggest(h, 'squat');
+  assert.equal(L.inferWarmup({ ...ctx, weight: 60 }), false);
+});
+
+test('a manual warm-up flag from last time is remembered at the same weight', () => {
+  // 95 would be inferred as a working set, but last time it was marked warm-up.
+  const h = history([{ squat: ['95w x3', '100x5'] }, {}]);
+  assert.equal(suggest(h, 'squat').warmup, true);
+});
+
+test('no history: nothing to suggest', () => {
+  assert.deepEqual(L.suggestRoutine([], [], null), []);
+});
+
+test('A/B rotation suggests the routine that was not done last', () => {
+  const A = { squat: ['60x5'], bench: ['50x5'], row: ['40x5'] };
+  const B = { squat: ['60x5'], press: ['30x5'], deadlift: ['80x5'] };
+  const h = history([A, B, A, B]);
+  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, null), ['squat', 'bench', 'row']);
+});
+
+test('a one-off session does not break the rotation', () => {
+  const A = { squat: ['60x5'], bench: ['50x5'] };
+  const B = { deadlift: ['80x5'], press: ['30x5'] };
+  const h = history([{ curl: ['10x10'] }, A, B, A, B]);
+  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, null), ['squat', 'bench']);
+});
+
+test('mid-workout, suggests the rest of the matching past session', () => {
+  const A = { squat: ['60x5'], bench: ['50x5'], row: ['40x5'] };
+  const B = { squat: ['60x5'], press: ['30x5'], deadlift: ['80x5'] };
+  const h = history([A, B, A, { squat: ['60x5'], press: ['30x5'] }]);
+  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, 's4'), ['deadlift']);
+});
+
+test('picker lists suggested, then recently used, then unused defaults', () => {
+  const h = history([{ 'ex-dip': ['0x8'] }, { 'ex-squat': ['60x5'] }, {}]);
+  const exercises = [
+    { id: 'ex-squat', name: 'Squat' },
+    { id: 'ex-dip', name: 'Dip' },
+    { id: 'ex-curl', name: 'Curl' },
+  ];
+  const out = L.suggestExercises({ ...h, exercises, sessionId: 's3' });
+  assert.deepEqual(out.suggested, ['ex-dip']);
+  assert.deepEqual(out.recent, ['ex-squat', 'ex-curl']);
+  assert.ok(out.more.includes('Bench Press'));
+  assert.ok(!out.more.includes('Squat') && !out.more.includes('Dip'));
+});
+
+test('PRs: heavier than every earlier session, never in the first session', () => {
+  const h = history([
+    { squat: ['40w x5', '60x5', '65x5'] },
+    { squat: ['70w x5', '65x5', '67.5x5', '67.5x5', '70x3'] },
+  ]);
+  const prs = L.prSetIds(h.sets);
+  const marked = h.sets.filter((s) => prs.has(s.id)).map((s) => `${s.sessionId}:${s.weight}`);
+  assert.deepEqual(marked, ['s2:67.5', 's2:70']);
+});
+
+test('summarize groups by exercise and picks the top working set', () => {
+  const h = history([{ squat: ['60w x5', '100x5', '100x6'], dip: ['0x8'] }]);
+  const [squat, dip] = L.summarize(h.sets, 's1');
+  assert.equal(squat.working, 2);
+  assert.equal(L.fmtSet(squat.top), '100 × 6');
+  assert.equal(L.fmtSet(dip.top), 'BW × 8');
+});
+
+test('number helpers', () => {
+  assert.equal(L.parseNumber('62,5', { decimals: 2 }), 62.5);
+  assert.equal(L.parseNumber('abc'), null);
+  assert.equal(L.parseNumber('7.6'), 8);
+  assert.equal(L.parseNumber('0', { min: 1 }), 1);
+  assert.equal(L.stepValue(60, 2.5, 1), 62.5);
+  assert.equal(L.stepValue(61, 2.5, 1), 62.5);
+  assert.equal(L.stepValue(61, 2.5, -1), 60);
+  assert.equal(L.stepValue(60, 2.5, -1), 57.5);
+  assert.equal(L.fmtClock(125000), '2:05');
+  assert.equal(L.fmtDuration(52 * 60000), '52 min');
+  assert.equal(L.fmtDuration(65 * 60000), '1 h 05');
+});

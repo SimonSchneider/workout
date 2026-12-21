@@ -1,0 +1,782 @@
+import { h } from './dom.js';
+import { createStore } from './store.js';
+import { idbAdapter } from './idb.js';
+import * as L from './logic.js';
+
+const WEIGHT_STEP = 2.5;
+const REST_STEP = 15; // seconds
+const REST_DEFAULT = 120;
+const REST_HIDE_AFTER = 15 * 60 * 1000;
+const STALE_AFTER = 4 * 60 * 60 * 1000; // an unfinished workout this old is closed
+const REST_KEY = 'workout.restTarget';
+
+const root = document.getElementById('app');
+const store = createStore(idbAdapter('workout'));
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('workout') : null;
+
+// View state that isn't worth persisting.
+const ui = {
+  exerciseId: null, // exercise being logged
+  draft: null, // the set about to be logged
+  pickerPushed: false, // picker was opened from the workout screen (so "back" returns there)
+  tick: null, // per-second updater of the current view
+  keepAwake: false, // a workout is on screen
+};
+
+// ---- data helpers -----------------------------------------------------
+
+const sessions = () => store.all('session');
+const sets = () => store.all('set');
+const exercises = () => store.all('exercise');
+const nameOf = (id) => store.get(id)?.name ?? 'Unknown';
+const activeSession = () =>
+  sessions()
+    .filter((s) => !s.endedAt)
+    .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null;
+const suggestions = (sessionId) =>
+  L.suggestExercises({ sessions: sessions(), sets: sets(), exercises: exercises(), sessionId });
+
+const restTarget = () => Number(localStorage.getItem(REST_KEY)) || REST_DEFAULT;
+const setCount = (n) => `${n} ${n === 1 ? 'set' : 'sets'}`;
+
+// ---- actions ----------------------------------------------------------
+
+function startWorkout() {
+  navigator.storage?.persist?.().catch(() => {});
+  primeAudio();
+  const session = store.put('session', { startedAt: Date.now(), endedAt: null });
+  ui.exerciseId = suggestions(session.id).suggested[0] ?? null;
+  ui.draft = null;
+  go('#/workout');
+}
+
+function finishWorkout(session) {
+  ui.exerciseId = null;
+  ui.draft = null;
+  if (!L.sessionSets(sets(), session.id).length) {
+    store.remove(session.id);
+    go('#/', true);
+  } else {
+    store.put('session', { id: session.id, endedAt: Date.now() });
+    go(`#/session/${session.id}`, true);
+  }
+}
+
+function deleteSession(session) {
+  const ids = L.sessionSets(sets(), session.id).map((s) => s.id);
+  store.remove([...ids, session.id]);
+}
+
+/** Close workouts that were never finished, and extra ones if several are open. */
+function closeStaleSessions() {
+  const open = sessions()
+    .filter((s) => !s.endedAt)
+    .sort((a, b) => b.startedAt - a.startedAt);
+  open.forEach((session, i) => {
+    const last = L.lastActivity(session, sets());
+    if (i === 0 && Date.now() - last < STALE_AFTER) return;
+    if (L.sessionSets(sets(), session.id).length) {
+      store.put('session', { id: session.id, endedAt: last });
+    } else {
+      store.remove(session.id);
+    }
+  });
+}
+
+function chooseExercise(name) {
+  const id = L.exerciseId(name);
+  if (!store.get(id)) store.put('exercise', { id, name: L.cleanName(name) });
+  ui.exerciseId = id;
+  ui.draft = null;
+  if (ui.pickerPushed) back();
+  else go('#/workout', true);
+}
+
+function logSet(session) {
+  const { weight, reps, warmup } = ui.draft;
+  primeAudio();
+  navigator.vibrate?.(30);
+  store.put('set', {
+    sessionId: session.id,
+    exerciseId: ui.exerciseId,
+    weight,
+    reps,
+    warmup,
+    at: Date.now(),
+  });
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify({ app: 'workout', version: 1, records: store.dump() })], {
+    type: 'application/json',
+  });
+  const a = h('a', {
+    href: URL.createObjectURL(blob),
+    download: `workout-${new Date().toISOString().slice(0, 10)}.json`,
+  });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function importData() {
+  const input = h('input', { type: 'file', accept: 'application/json,.json' });
+  input.addEventListener('change', async () => {
+    try {
+      const data = JSON.parse(await input.files[0].text());
+      if (data?.app !== 'workout' || !Array.isArray(data.records)) throw new Error('not a backup');
+      const n = store.merge(data.records, { dirty: true });
+      toast(n ? `Imported ${n} records` : 'Nothing new in that file');
+    } catch {
+      toast('That file is not a workout backup');
+    }
+  });
+  input.click();
+}
+
+// ---- rest timer, sound, wake lock ------------------------------------
+
+let audio = null;
+let restAlert = null;
+let wakeLock = null;
+let wakeBusy = false;
+
+// Browsers only allow sound after a tap, so this is called from tap handlers.
+function primeAudio() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume();
+  } catch {
+    /* no sound available */
+  }
+}
+
+function beep() {
+  if (audio?.state !== 'running') return;
+  const t = audio.currentTime;
+  for (const [delay, freq] of [
+    [0, 880],
+    [0.2, 1175],
+  ]) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t + delay);
+    gain.gain.exponentialRampToValueAtTime(0.3, t + delay + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.16);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t + delay);
+    osc.stop(t + delay + 0.18);
+  }
+}
+
+function scheduleRestAlert(session) {
+  clearTimeout(restAlert);
+  const last = session && L.sessionSets(sets(), session.id).at(-1);
+  if (!last) return;
+  const remaining = last.at + restTarget() * 1000 - Date.now();
+  if (remaining <= 0) return;
+  restAlert = setTimeout(() => {
+    if (document.visibilityState !== 'visible') return;
+    navigator.vibrate?.([200, 100, 200]);
+    beep();
+  }, remaining);
+}
+
+// Keep the screen on while a workout is on screen.
+async function syncWakeLock(want) {
+  if (!navigator.wakeLock || wakeBusy) return;
+  wakeBusy = true;
+  try {
+    if (want && !wakeLock && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => (wakeLock = null));
+    } else if (!want && wakeLock) {
+      await wakeLock.release();
+    }
+  } catch {
+    /* denied or unsupported: the screen just dims as usual */
+  }
+  wakeBusy = false;
+}
+
+// ---- small UI pieces --------------------------------------------------
+
+function toast(text) {
+  const el = h('div', { class: 'toast', role: 'status' }, text);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function header({ back, title, action }) {
+  return h(
+    'header',
+    { class: 'bar' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: back }, '‹'),
+    h('div', { class: 'bar-title' }, title),
+    action ?? h('span', { class: 'bar-spacer' }),
+  );
+}
+
+/** Big − / value / + control. The value can also be typed. */
+function stepper({ label, value, step, decimals = 0, min = 0, max = 999, onChange }) {
+  const fmt = (v) => String(Math.round(v * 100) / 100);
+  const input = h('input', {
+    class: 'stepper-value',
+    inputmode: decimals ? 'decimal' : 'numeric',
+    'aria-label': label,
+    autocomplete: 'off',
+    value: fmt(value),
+  });
+  const set = (v, rewrite = true) => {
+    value = Math.min(max, Math.max(min, v));
+    if (rewrite) input.value = fmt(value);
+    onChange?.(value);
+  };
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', () => {
+    const v = L.parseNumber(input.value, { min, max, decimals });
+    if (v !== null) set(v, false);
+  });
+  input.addEventListener('blur', () => (input.value = fmt(value)));
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
+
+  const button = (dir, text) =>
+    h(
+      'button',
+      {
+        class: 'stepper-btn',
+        'aria-label': `${dir > 0 ? 'Increase' : 'Decrease'} ${label}`,
+        onclick: () => set(L.stepValue(value, step, dir)),
+      },
+      text,
+    );
+
+  return {
+    el: h(
+      'div',
+      { class: 'stepper' },
+      button(-1, '−'),
+      h('label', { class: 'stepper-mid' }, input, h('span', { class: 'stepper-label' }, label)),
+      button(1, '+'),
+    ),
+    get: () => value,
+  };
+}
+
+function warmupToggle(on, onChange) {
+  const btn = h(
+    'button',
+    {
+      class: 'toggle',
+      'aria-pressed': String(on),
+      onclick: () => {
+        on = !on;
+        btn.setAttribute('aria-pressed', String(on));
+        onChange(on);
+      },
+    },
+    h('span', { class: 'toggle-dot' }),
+    'Warm-up',
+  );
+  return { el: btn, set: (v) => btn.setAttribute('aria-pressed', String((on = v))) };
+}
+
+function setChip(set, prs, { onclick, index } = {}) {
+  return h(
+    onclick ? 'button' : 'span',
+    {
+      class: `chip${set.warmup ? ' warm' : ''}${prs?.has(set.id) ? ' pr' : ''}`,
+      onclick,
+      'aria-label': onclick && `Edit set ${index}: ${L.fmtSet(set)}${set.warmup ? ', warm-up' : ''}`,
+    },
+    L.fmtSet(set),
+  );
+}
+
+function sheet(...children) {
+  const dlg = h('dialog', { class: 'sheet' }, children);
+  dlg.addEventListener('click', (e) => e.target === dlg && dlg.close());
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+
+function editSetSheet(set) {
+  let { weight, reps, warmup } = set;
+  const dlg = sheet(
+    h('h2', {}, nameOf(set.exerciseId)),
+    stepper({
+      label: 'kg',
+      value: weight,
+      step: WEIGHT_STEP,
+      decimals: 2,
+      onChange: (v) => (weight = v),
+    }).el,
+    stepper({ label: 'reps', value: reps, step: 1, min: 1, onChange: (v) => (reps = v) }).el,
+    warmupToggle(warmup, (v) => (warmup = v)).el,
+    h(
+      'button',
+      {
+        class: 'btn primary',
+        onclick: () => {
+          dlg.close();
+          store.put('set', { id: set.id, weight, reps, warmup });
+        },
+      },
+      'Save',
+    ),
+    h(
+      'button',
+      {
+        class: 'btn danger',
+        onclick: () => {
+          dlg.close();
+          store.remove(set.id);
+        },
+      },
+      'Delete set',
+    ),
+    h('button', { class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'),
+  );
+}
+
+function confirmSheet(question, label, action) {
+  const dlg = sheet(
+    h('h2', {}, question),
+    h(
+      'button',
+      {
+        class: 'btn danger',
+        onclick: () => {
+          dlg.close();
+          action();
+        },
+      },
+      label,
+    ),
+    h('button', { class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'),
+  );
+}
+
+// ---- views ------------------------------------------------------------
+
+function homeView(active) {
+  const allSets = sets();
+  const past = sessions()
+    .filter((s) => s.endedAt)
+    .sort((a, b) => b.startedAt - a.startedAt);
+  const next = suggestions(active?.id).suggested.map(nameOf);
+
+  const start = active
+    ? h(
+        'button',
+        { class: 'btn primary huge', onclick: () => go('#/workout') },
+        'Resume workout',
+        h('small', {}, `started ${L.fmtDuration(Date.now() - active.startedAt)} ago`),
+      )
+    : h(
+        'button',
+        { class: 'btn primary huge', onclick: startWorkout },
+        'Start workout',
+        next.length ? h('small', {}, next.join(' · ')) : null,
+      );
+
+  const card = (session) =>
+    h(
+      'button',
+      { class: 'card', onclick: () => go(`#/session/${session.id}`) },
+      h(
+        'div',
+        { class: 'card-head' },
+        h('strong', {}, L.fmtDay(session.startedAt)),
+        h('span', {}, L.fmtDuration(session.endedAt - session.startedAt)),
+      ),
+      L.summarize(allSets, session.id).map((g) =>
+        h(
+          'div',
+          { class: 'card-row' },
+          h('span', {}, nameOf(g.exerciseId)),
+          h('span', { class: 'num' }, h('small', {}, setCount(g.working || g.sets.length)), L.fmtSet(g.top)),
+        ),
+      ),
+    );
+
+  return h(
+    'main',
+    { class: 'view home' },
+    h('h1', {}, 'Workout'),
+    start,
+    past.length
+      ? [h('h2', {}, 'History'), past.map(card)]
+      : h('p', { class: 'empty' }, 'Your workouts will show up here.'),
+    h(
+      'footer',
+      { class: 'foot' },
+      h('button', { class: 'link', onclick: exportData }, 'Export backup'),
+      h('button', { class: 'link', onclick: importData }, 'Import backup'),
+    ),
+  );
+}
+
+function workoutView(session) {
+  const allSets = sets();
+  const inSession = L.sessionSets(allSets, session.id);
+
+  ui.exerciseId ??= inSession.at(-1)?.exerciseId ?? suggestions(session.id).suggested[0] ?? null;
+  if (!ui.exerciseId) {
+    ui.pickerPushed = false;
+    go('#/pick', true);
+    return null;
+  }
+
+  const exId = ui.exerciseId;
+  const done = inSession.filter((s) => s.exerciseId === exId);
+  const prs = L.prSetIds(allSets);
+
+  // The draft survives re-renders, and resets when a set is logged or removed.
+  const key = `${session.id}|${exId}|${done.length}`;
+  if (ui.draft?.key !== key) {
+    const s = L.suggestSet({ sessions: sessions(), sets: allSets, sessionId: session.id, exerciseId: exId });
+    ui.draft = { key, weight: s.weight, reps: s.reps, warmup: s.warmup, manual: false, ctx: s };
+  }
+  const draft = ui.draft;
+  const { previous, template } = draft.ctx;
+
+  // -- rest timer
+  const restTime = h('span', { class: 'rest-time num' });
+  const restFill = h('div', { class: 'rest-fill' });
+  const restGoal = h('span', { class: 'num' });
+  const adjustRest = (delta) => {
+    localStorage.setItem(REST_KEY, Math.min(600, Math.max(REST_STEP, restTarget() + delta)));
+    scheduleRestAlert(session);
+    tick();
+  };
+  const rest = h(
+    'section',
+    { class: 'rest', hidden: true },
+    restFill,
+    h('span', { class: 'rest-label' }, 'Rest'),
+    restTime,
+    h(
+      'div',
+      { class: 'rest-goal' },
+      h('button', { 'aria-label': 'Shorter rest', onclick: () => adjustRest(-REST_STEP) }, '−'),
+      restGoal,
+      h('button', { 'aria-label': 'Longer rest', onclick: () => adjustRest(REST_STEP) }, '+'),
+    ),
+  );
+  const elapsed = h('span', { class: 'num' });
+
+  ui.tick = () => {
+    const now = Date.now();
+    elapsed.textContent = L.fmtDuration(now - session.startedAt);
+    const last = inSession.at(-1);
+    const since = last ? now - last.at : Infinity;
+    rest.hidden = since > REST_HIDE_AFTER;
+    if (rest.hidden) return;
+    const target = restTarget() * 1000;
+    restTime.textContent = L.fmtClock(since);
+    restGoal.textContent = L.fmtClock(target);
+    restFill.style.width = `${Math.min(100, (since / target) * 100)}%`;
+    rest.classList.toggle('ready', since >= target);
+  };
+
+  // -- the set about to be logged
+  const logLabel = h('span');
+  const paint = () => {
+    warm.set(draft.warmup);
+    logLabel.textContent = draft.warmup ? 'Log warm-up' : `Log set ${done.filter((s) => !s.warmup).length + 1}`;
+  };
+  const warm = warmupToggle(draft.warmup, (on) => {
+    draft.warmup = on;
+    draft.manual = true;
+    paint();
+  });
+  const weight = stepper({
+    label: 'kg',
+    value: draft.weight,
+    step: WEIGHT_STEP,
+    decimals: 2,
+    onChange: (v) => {
+      draft.weight = v;
+      if (!draft.manual) draft.warmup = L.inferWarmup({ ...draft.ctx, weight: v });
+      paint();
+    },
+  });
+  const reps = stepper({
+    label: 'reps',
+    value: draft.reps,
+    step: 1,
+    min: 1,
+    onChange: (v) => (draft.reps = v),
+  });
+  paint();
+
+  // -- what else happened / happens in this workout
+  const others = L.summarize(allSets, session.id).filter((g) => g.exerciseId !== exId);
+  const nextId = suggestions(session.id).suggested.find((id) => id !== exId);
+  const openPicker = () => {
+    ui.pickerPushed = true;
+    go('#/pick');
+  };
+  const switchTo = (id) => {
+    ui.exerciseId = id;
+    ui.draft = null;
+    render();
+    scrollTo(0, 0);
+  };
+
+  return h(
+    'main',
+    { class: 'view workout' },
+    header({
+      back,
+      title: elapsed,
+      action: h('button', { class: 'bar-action', onclick: () => finishWorkout(session) }, 'Finish'),
+    }),
+    rest,
+    h(
+      'button',
+      { class: 'exercise', onclick: openPicker, 'aria-label': `Exercise: ${nameOf(exId)}. Change` },
+      h('span', { class: 'exercise-name' }, nameOf(exId)),
+      h('span', { class: 'exercise-change' }, 'Change'),
+    ),
+    h(
+      'div',
+      { class: 'chips', 'aria-label': 'Sets done' },
+      done.length
+        ? done.map((s, i) => setChip(s, prs, { index: i + 1, onclick: () => editSetSheet(s) }))
+        : h('span', { class: 'hint' }, 'No sets yet'),
+    ),
+    previous.length
+      ? h(
+          'div',
+          { class: 'last' },
+          h('span', { class: 'last-label' }, 'Last time'),
+          previous.map((s) =>
+            h(
+              'span',
+              { class: `last-set${s.warmup ? ' warm' : ''}${s === template ? ' now' : ''}` },
+              L.fmtSet(s),
+            ),
+          ),
+        )
+      : null,
+    weight.el,
+    reps.el,
+    warm.el,
+    h('button', { class: 'btn primary huge log', onclick: () => logSet(session) }, logLabel),
+    nextId
+      ? h(
+          'button',
+          { class: 'btn', onclick: () => switchTo(nextId) },
+          h('small', {}, 'Next'),
+          nameOf(nextId),
+        )
+      : null,
+    h('button', { class: 'btn ghost', onclick: openPicker }, nextId ? 'Other exercise' : 'Next exercise'),
+    others.length
+      ? [
+          h('h2', {}, 'Done today'),
+          others.map((g) =>
+            h(
+              'button',
+              { class: 'card', onclick: () => switchTo(g.exerciseId) },
+              h('div', { class: 'card-head' }, h('strong', {}, nameOf(g.exerciseId))),
+              h('div', { class: 'chips' }, g.sets.map((s) => setChip(s, prs))),
+            ),
+          ),
+        ]
+      : null,
+  );
+}
+
+function pickerView(session) {
+  const allSets = sets();
+  const { suggested, recent, more } = suggestions(session.id);
+  const doneToday = new Set(L.exerciseOrder(allSets, session.id));
+  const lastWorking = new Map();
+  for (const s of [...allSets].sort((a, b) => a.at - b.at)) {
+    if (!s.warmup) lastWorking.set(s.exerciseId, s);
+  }
+
+  const groups = [
+    ['Up next', suggested.map((id) => ({ id, name: nameOf(id) }))],
+    ['Your exercises', recent.map((id) => ({ id, name: nameOf(id) }))],
+    ['More', more.map((name) => ({ id: L.exerciseId(name), name }))],
+  ];
+
+  const list = h('div', { class: 'picker-list' });
+  const row = ({ id, name }) =>
+    h(
+      'button',
+      { class: 'pick', onclick: () => chooseExercise(name) },
+      h('span', {}, name),
+      h(
+        'span',
+        { class: 'pick-hint num' },
+        doneToday.has(id) ? '✓ ' : '',
+        lastWorking.has(id) ? L.fmtSet(lastWorking.get(id)) : '',
+      ),
+    );
+  const fill = (query) => {
+    const q = L.cleanName(query).toLowerCase();
+    const out = [];
+    let exact = false;
+    for (const [title, items] of groups) {
+      const hits = items.filter((it) => it.name.toLowerCase().includes(q));
+      exact ||= hits.some((it) => it.name.toLowerCase() === q);
+      if (hits.length) out.push(h('h2', {}, title), hits.map(row));
+    }
+    if (q && !exact) {
+      out.push(
+        h(
+          'button',
+          { class: 'pick add', onclick: () => chooseExercise(query) },
+          `Add “${L.cleanName(query)}”`,
+        ),
+      );
+    }
+    list.replaceChildren(...out.flat());
+  };
+  fill('');
+
+  return h(
+    'main',
+    { class: 'view picker' },
+    header({ back, title: 'Exercise' }),
+    h('input', {
+      class: 'search',
+      type: 'search',
+      placeholder: 'Search or add new',
+      'aria-label': 'Search or add an exercise',
+      autocomplete: 'off',
+      enterkeyhint: 'done',
+      oninput: (e) => fill(e.target.value),
+    }),
+    list,
+  );
+}
+
+function sessionView(session) {
+  const allSets = sets();
+  const prs = L.prSetIds(allSets);
+  const groups = L.summarize(allSets, session.id);
+  const count = groups.reduce((n, g) => n + g.sets.length, 0);
+  const canContinue =
+    !activeSession() &&
+    Date.now() - session.endedAt < STALE_AFTER &&
+    sessions().every((s) => s.startedAt <= session.startedAt);
+  const end = session.endedAt ?? Date.now();
+
+  return h(
+    'main',
+    { class: 'view session' },
+    header({ back, title: L.fmtDay(session.startedAt) }),
+    h(
+      'p',
+      { class: 'stats num' },
+      `${L.fmtDuration(end - session.startedAt)} · ${setCount(count)}`,
+    ),
+    groups.map((g) =>
+      h(
+        'section',
+        { class: 'card static' },
+        h('div', { class: 'card-head' }, h('strong', {}, nameOf(g.exerciseId))),
+        h(
+          'div',
+          { class: 'chips' },
+          g.sets.map((s, i) => setChip(s, prs, { index: i + 1, onclick: () => editSetSheet(s) })),
+        ),
+      ),
+    ),
+    canContinue
+      ? h(
+          'button',
+          {
+            class: 'btn',
+            onclick: () => {
+              store.put('session', { id: session.id, endedAt: null });
+              go('#/workout', true);
+            },
+          },
+          'Continue this workout',
+        )
+      : null,
+    h(
+      'button',
+      {
+        class: 'btn ghost danger-text',
+        onclick: () =>
+          confirmSheet('Delete this workout?', 'Delete workout', () => deleteSession(session)),
+      },
+      'Delete workout',
+    ),
+  );
+}
+
+// ---- routing & render -------------------------------------------------
+
+// Each history entry remembers how deep into the app it is, so the on-screen
+// back button can use real history without ever leaving the app.
+function go(hash, replace = false) {
+  const depth = (history.state?.depth ?? 0) + (replace ? 0 : 1);
+  history[replace ? 'replaceState' : 'pushState']({ depth }, '', hash);
+  render();
+}
+
+function back() {
+  if (history.state?.depth > 0) history.back();
+  else go('#/', true);
+}
+
+function render() {
+  const [, name = '', arg] = location.hash.split('/');
+  const active = activeSession();
+  ui.tick = null;
+
+  let view;
+  if (name === 'workout' && active) view = workoutView(active);
+  else if (name === 'pick' && active) view = pickerView(active);
+  else if (name === 'session' && store.get(arg)) view = sessionView(store.get(arg));
+  else if (name) return go('#/', true);
+  else view = homeView(active);
+  if (!view) return; // the view redirected
+
+  root.replaceChildren(view);
+  scheduleRestAlert(active);
+  ui.keepAwake = name === 'workout' || name === 'pick';
+  syncWakeLock(ui.keepAwake);
+  tick();
+}
+
+function tick() {
+  ui.tick?.();
+}
+
+async function boot() {
+  store.onError = () => toast('Could not save. Is storage full or blocked?');
+  try {
+    await store.load();
+  } catch {
+    toast('Storage is unavailable. Nothing will be saved.');
+  }
+  closeStaleSessions();
+
+  store.subscribe(render);
+  // Keep other open tabs in step: they reload from disk once a write has landed.
+  store.onSaved = () => tabs?.postMessage('saved');
+  tabs?.addEventListener('message', () => store.load().catch(() => {}));
+  window.addEventListener('popstate', render);
+  document.addEventListener('visibilitychange', () => {
+    syncWakeLock(ui.keepAwake);
+    tick();
+  });
+  setInterval(tick, 500);
+  render();
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+boot();

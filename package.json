@@ -1,0 +1,10 @@
+{
+  "name": "workout",
+  "private": true,
+  "type": "module",
+  "description": "Offline-first strength workout log. No runtime dependencies, no build step.",
+  "scripts": {
+    "start": "node tools/serve.js",
+    "test": "node --test"
+  }
+}
