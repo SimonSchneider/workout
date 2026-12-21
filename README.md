@@ -81,6 +81,10 @@ docker run -d --name workout -p 8080:8080 -v workout-data:/data \
   workout
 ```
 
+Every push to `main` also builds this image for amd64 and arm64 and
+publishes it as `ghcr.io/simonschneider/workout`, tagged `latest` and with
+the commit id (`.github/workflows/image.yml`).
+
 The image is empty apart from the server binary and a list of root
 certificates (about 11 MB), so there is no operating system in it to keep
 patched. It runs as user 65532 and keeps the database in `/data`: a named

@@ -1,0 +1,45 @@
+# Builds the server image and pushes it to the GitHub Container Registry:
+#   ghcr.io/<owner>/<repo>:latest   and   :<commit sha>
+#
+# It uses no actions from the marketplace, only git and docker as they come
+# on the runner, so there are no action versions to keep up to date.
+
+name: Image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button, e.g. to rebuild on a newer Go
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+
+      - name: Build and push
+        run: |
+          # Registry names are lower case.
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # A builder that can produce one image for several platforms. The
+          # Dockerfile cross-compiles, so no emulation is involved.
+          docker buildx create --use
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${image}:latest" \
+            --tag "${image}:${GITHUB_SHA}" \
+            --push .
