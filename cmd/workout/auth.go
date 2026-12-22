@@ -275,15 +275,28 @@ func (a *app) startSession(ctx context.Context, sub, name string) (string, error
 	return token, err
 }
 
-// userID returns the signed-in user, or false.
-func (a *app) userID(r *http.Request) (int64, bool) {
+// user returns the signed-in user's id in this database and their account
+// name for clients, or false.
+func (a *app) user(r *http.Request) (id int64, account string, ok bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return 0, false
+		return 0, "", false
 	}
-	var id int64
-	err = a.db.QueryRowContext(r.Context(),
-		`SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?`,
-		hashToken(c.Value), a.now().Unix()).Scan(&id)
-	return id, err == nil
+	var issuer, sub string
+	err = a.db.QueryRowContext(r.Context(), `
+		SELECT users.id, users.issuer, users.sub
+		FROM sessions JOIN users ON users.id = sessions.user_id
+		WHERE token_hash = ? AND expires_at > ?`,
+		hashToken(c.Value), a.now().Unix()).Scan(&id, &issuer, &sub)
+	if err != nil {
+		return 0, "", false
+	}
+	return id, accountName(issuer, sub), true
+}
+
+// accountName is the same for the same person in every database, unlike the
+// user id. It is a hash so that the provider's own id stays on the server.
+func accountName(issuer, sub string) string {
+	h := sha256.Sum256([]byte(issuer + "\n" + sub))
+	return base64.RawURLEncoding.EncodeToString(h[:16])
 }

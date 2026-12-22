@@ -94,7 +94,11 @@ type harness struct {
 }
 
 func newEnv(t *testing.T) *harness {
-	provider := newFakeProvider(t)
+	return newEnvWith(t, newFakeProvider(t))
+}
+
+// newEnvWith is a server with a new database, for an existing provider.
+func newEnvWith(t *testing.T, provider *fakeProvider) *harness {
 	dbPath := filepath.Join(t.TempDir(), "test db.sqlite")
 	db, instance, err := openDB(dbPath)
 	if err != nil {
@@ -297,6 +301,30 @@ func TestUsersAreSeparate(t *testing.T) {
 	// A scope that is not the caller's own is refused, not served.
 	if status, _ := e.call(bob, aliceScope, 0); status != http.StatusConflict {
 		t.Fatalf("bob with alice's scope: status %d, want 409", status)
+	}
+}
+
+func TestAccountNamesThePerson(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.signIn("alice"), e.signIn("bob")
+	status, asked := e.call(alice, "", 0)
+	if status != http.StatusConflict || asked.Account == "" {
+		t.Fatalf("expected 409 with an account, got %d %+v", status, asked)
+	}
+	if status, res := e.call(alice, asked.Scope, 0); status != http.StatusOK || res.Account != asked.Account {
+		t.Fatalf("sync: %d, account %q, the 409 said %q", status, res.Account, asked.Account)
+	}
+	if _, res := e.call(bob, "", 0); res.Account == "" || res.Account == asked.Account {
+		t.Fatalf("bob's account is %q, alice's %q", res.Account, asked.Account)
+	}
+
+	// Set up afresh, and signed in to in another order: the scope changes,
+	// the account does not.
+	fresh := newEnvWith(t, e.provider)
+	fresh.signIn("bob")
+	_, again := fresh.call(fresh.signIn("alice"), "", 0)
+	if again.Account != asked.Account || again.Scope == asked.Scope {
+		t.Fatalf("on a new database: %+v, before: %+v", again, asked)
 	}
 }
 

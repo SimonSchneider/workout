@@ -186,6 +186,7 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | `src/store.js` | Record store with the sync surface (tested) |
 | `src/idb.js` | IndexedDB persistence adapter |
 | `src/sync.js` | Sync client: push pending records, pull changes (tested) |
+| `src/accounts.js` | Which account this device's workouts belong to (tested) |
 | `src/dom.js` | Ten-line element helper used instead of a framework |
 | `sw.js`, `manifest.webmanifest` | Offline cache and installability |
 | `web.go` | Embeds the files above into the Go binary |
@@ -213,23 +214,42 @@ exercise { name }
 The whole sync API is one call, used by `src/sync.js`:
 
 ```
-POST /api/sync   { scope, cursor, records }  ->  { scope, cursor, records, more }
+POST /api/sync   { scope, cursor, records }  ->  { scope, account, cursor, records, more }
 ```
 
 The client sends its dirty records and the cursor from last time. The server
 keeps the newest version of each record per user, numbers every accepted
 write, and answers with everything numbered after the cursor.
 
-`scope` names one database and one user. If it is not what the device last
-synced with (first sync, a server set up afresh, another account), the
-server answers 409 with the right scope and the device starts over: it sends
-all of its records and pulls everything. So an empty server is filled from
-the device, and signing in on a new hostname brings all workouts along.
+`scope` names one database and one user, and `account` names the person
+whichever database it is. If the scope is not what the device last synced
+with, the server answers 409 with the right scope and account. On the first
+sync, or for the same account on a server set up afresh, the device starts
+over: it sends all of its records and pulls everything. So an empty server is
+filled from the device.
+
+### Several accounts on one device
+
+If it is another account, nothing is sent. Each account has an IndexedDB
+database of its own on the device, and the app reloads into the one of whoever
+signed in:
+
+- The first account to sign in takes over the workouts logged before that.
+- Any later account sees only its own workouts.
+- The other account's workouts stay on the device, including changes not yet
+  synced, and are back when that account signs in again.
+- After signing out, the last account's workouts stay on screen, and anything
+  logged then belongs to that account.
+
+This keeps accounts from mixing. It does not hide workouts from someone else
+who uses the same browser.
 
 Because ids come from names, renaming an exercise gives it a new id and moves
 its sets there. Sets another device logged under the old name meanwhile keep
 showing under that name, and can be merged the same way.
 
-Known limits: signing in with a second account on the same device merges
-that device's workouts into the second account as well; and two edits of the
-same record in the same millisecond on two devices can leave them different.
+Known limits: two edits of the same record in the same millisecond on two
+devices can leave them different. And if a device last synced with a version
+that did not remember accounts, and the server is then set up afresh or
+restored from a backup before it syncs again, there is no telling whose its workouts are: they stay on the
+device in the `workout` database, but are neither shown nor sent.

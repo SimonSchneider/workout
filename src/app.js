@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { createStore } from './store.js';
 import { idbAdapter } from './idb.js';
 import { createSync } from './sync.js';
+import { createAccounts } from './accounts.js';
 import * as L from './logic.js';
 import { createDashboard } from './dashboard.js';
 
@@ -11,13 +12,14 @@ const REST_DEFAULT = 120;
 const REST_HIDE_AFTER = 15 * 60 * 1000;
 const STALE_AFTER = 4 * 60 * 60 * 1000; // an unfinished workout this old is closed
 const REST_KEY = 'workout.restTarget';
-const SYNC_KEY = 'workout.sync'; // which server and account, and how far sync got
 const ACCOUNT_KEY = 'workout.account'; // 'in' or 'out': what the server said last
+const SWITCHED_KEY = 'workout.switched'; // set while reloading for another account
 const SYNC_DELAY = 2000; // wait this long after a change before syncing
 
 const root = document.getElementById('app');
 const wide = matchMedia('(min-width: 1000px)'); // same width as in dashboard.css
-const store = createStore(idbAdapter('workout'));
+const accounts = createAccounts(localStorage);
+const store = createStore(idbAdapter(accounts.db));
 const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('workout') : null;
 
 // View state that isn't worth persisting.
@@ -180,16 +182,7 @@ function importData() {
 const syncer = createSync({
   store,
   fetch: (...args) => fetch(...args),
-  state: {
-    get: () => {
-      try {
-        return JSON.parse(localStorage.getItem(SYNC_KEY));
-      } catch {
-        return null;
-      }
-    },
-    set: (value) => localStorage.setItem(SYNC_KEY, JSON.stringify(value)),
-  },
+  state: accounts,
 });
 
 const sync = {
@@ -208,6 +201,12 @@ async function syncNow() {
   clearTimeout(sync.timer);
   if (sync.absent) return;
   const result = await syncer.sync();
+  if (result === 'switched') {
+    // Start clean: nothing on screen, such as an Undo, may carry over.
+    setAccount('in');
+    sessionStorage.setItem(SWITCHED_KEY, '1');
+    return location.reload();
+  }
   sync.failed = false;
   if (result === 'ok') setAccount('in');
   else if (result === 'signed-out') setAccount('out');
@@ -972,6 +971,10 @@ async function boot() {
   window.addEventListener('online', () => sync.account === 'in' && syncNow());
   setInterval(tick, 500);
   render();
+  if (sessionStorage.getItem(SWITCHED_KEY)) {
+    sessionStorage.removeItem(SWITCHED_KEY);
+    toast('Switched account. The other account’s workouts stay on this device.');
+  }
   syncNow();
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

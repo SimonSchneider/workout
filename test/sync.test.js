@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, memoryAdapter } from '../src/store.js';
 import { createSync } from '../src/sync.js';
+import { createAccounts } from '../src/accounts.js';
 
 // A stand-in for the Go server's POST /api/sync, following the same rules.
 function fakeServer({ instance = 'srv1', pageSize = 1000 } = {}) {
@@ -21,7 +22,8 @@ function fakeServer({ instance = 'srv1', pageSize = 1000 } = {}) {
       const answer = (status, body) => ({ status, ok: status === 200, json: async () => body });
       if (!server.user) return answer(401, { error: 'signed out' });
       const scope = `${server.instance}.${server.user}`;
-      if (req.scope !== scope) return answer(409, { scope });
+      const account = `acct-${server.user}`; // the same whatever the instance
+      if (req.scope !== scope) return answer(409, { scope, account });
 
       for (const r of req.records) {
         const cur = server.records.get(r.id)?.record;
@@ -38,6 +40,7 @@ function fakeServer({ instance = 'srv1', pageSize = 1000 } = {}) {
       await server.beforeAnswer?.();
       return answer(200, {
         scope,
+        account,
         cursor: page.at(-1)?.seq ?? req.cursor,
         records: page.map((e) => e.record),
         more: after.length > page.length,
@@ -52,8 +55,8 @@ function device(server, { clock = { t: 1000 }, ...options } = {}) {
   const name = `d${++device.count}`;
   const adapter = memoryAdapter();
   const store = createStore(adapter, { now: () => clock.t, uuid: () => `${name}-${++n}` });
-  let saved = null;
-  const state = { get: () => saved, set: (v) => (saved = v) };
+  const items = new Map();
+  const state = createAccounts({ getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) });
   const { sync } = createSync({ store, fetch: server.fetch, state, ...options });
   return { store, adapter, state, sync, clock };
 }
@@ -73,7 +76,7 @@ test('first sync sends everything, and a second device receives it', async () =>
 
   assert.equal(await phone.sync(), 'ok');
   assert.equal(phone.store.pending().length, 0);
-  assert.deepEqual(phone.state.get(), { scope: 'srv1.u1', cursor: 2 });
+  assert.deepEqual(phone.state.get(), { scope: 'srv1.u1', account: 'acct-u1', cursor: 2 });
   assert.equal(server.records.size, 2);
   assert.ok(!('dirty' in server.requests.at(-1).records[0]), 'dirty stays on the device');
 
@@ -186,7 +189,7 @@ test('large amounts go in batches and come back in pages', async () => {
   assert.equal(laptop.state.get().cursor, 10);
 });
 
-test('a fresh server, or another account, is filled from the device', async () => {
+test('a fresh server is filled from the device', async () => {
   const server = fakeServer();
   const phone = device(server);
   phone.store.put('set', { weight: 60 });
@@ -199,15 +202,8 @@ test('a fresh server, or another account, is filled from the device', async () =
   server.seq = 0;
   assert.equal(await phone.sync(), 'ok');
   assert.equal(server.records.size, 2);
-  assert.deepEqual(phone.state.get(), { scope: 'srv2.u1', cursor: 2 });
+  assert.deepEqual(phone.state.get(), { scope: 'srv2.u1', account: 'acct-u1', cursor: 2 });
   assert.equal(phone.store.pending().length, 0);
-
-  // Someone else signs in on this device: its data goes to their account too.
-  server.user = 'u2';
-  server.records.clear();
-  assert.equal(await phone.sync(), 'ok');
-  assert.equal(server.records.size, 2);
-  assert.equal(phone.state.get().scope, 'srv2.u2');
 });
 
 test('the cursor only moves once pulled records are stored', async () => {
