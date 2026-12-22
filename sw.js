@@ -2,7 +2,7 @@
 // Each request also refreshes its cache entry in the background, so a new
 // version shows up the next time the app is opened while online.
 
-const CACHE = 'workout-v3';
+const CACHE = 'workout-v4';
 const SHELL = [
   './',
   'index.html',
@@ -20,6 +20,7 @@ const SHELL = [
   'src/dom.js',
   'src/idb.js',
   'src/logic.js',
+  'src/routines.js',
   'src/stats.js',
   'src/store.js',
   'src/sync.js',

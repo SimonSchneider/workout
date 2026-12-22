@@ -116,7 +116,11 @@ export function createDashboard(app) {
       .filter((s) => s.exerciseId === id)
       .map((s) => ({ ...s, exerciseId: next }));
     change(target ? `Merged into ${target.name}` : `Renamed to ${clean}`, {
-      put: [...(target ? [] : [{ type: 'exercise', id: next, name: clean }]), ...moved],
+      put: [
+        ...(target ? [] : [{ type: 'exercise', id: next, name: clean }]),
+        ...moved,
+        ...S.replaceInPlans(store.all('routine'), sessions(), id, next),
+      ],
       remove: [id],
     });
     app.exerciseRenamed(id, next);
@@ -131,7 +135,10 @@ export function createDashboard(app) {
       const touched = new Set(own.map((s) => s.sessionId));
       const kept = new Set(sets().filter((s) => s.exerciseId !== id).map((s) => s.sessionId));
       const emptied = [...touched].filter((sid) => !kept.has(sid) && store.get(sid)?.endedAt);
-      change(`${name} deleted`, { remove: [id, ...own.map((s) => s.id), ...emptied] });
+      change(`${name} deleted`, {
+        put: S.replaceInPlans(store.all('routine'), sessions(), id).filter((r) => !emptied.includes(r.id)),
+        remove: [id, ...own.map((s) => s.id), ...emptied],
+      });
       if (wide()) go('#/exercises', true);
       else app.back('#/exercises');
     };
@@ -260,7 +267,7 @@ export function createDashboard(app) {
           'data-key': 'start',
           onclick: () => (active ? go('#/workout') : app.startWorkout()),
         },
-        active ? 'Resume workout' : 'Start workout',
+        active ? 'Resume workout' : app.startLabel(),
       ),
       active
         ? h(
@@ -268,13 +275,14 @@ export function createDashboard(app) {
             { class: 'text-button discard', 'data-key': 'discard', onclick: () => app.discardWorkout(active) },
             'Discard workout',
           )
-        : null,
+        : app.routines.otherStarts(),
       h(
         'nav',
         { 'aria-label': 'Main' },
         link('#/', 'Overview', !name || name === 'overview'),
         link('#/session', 'Workouts', name === 'session'),
         link('#/exercises', 'Exercises', name === 'exercises'),
+        link('#/routines', 'Routines', name === 'routines'),
       ),
       h(
         'div',
@@ -442,13 +450,16 @@ export function createDashboard(app) {
   }
 
   function nextSection() {
-    const { suggested } = app.suggestions(app.activeSession()?.id);
+    const active = app.activeSession();
+    const { suggested } = app.suggestions(active?.id);
     if (!suggested.length) return null;
+    const due = app.dueRoutine();
+    const title = active ? 'Still to do' : due ? `Next workout: ${due.name}` : 'Next workout';
     const lastTop = (id) => S.exerciseHistory(sessions(), sets(), id).at(-1)?.top;
     return h(
       'section',
       {},
-      h('div', { class: 'section-head' }, h('h2', {}, app.activeSession() ? 'Still to do' : 'Next workout')),
+      h('div', { class: 'section-head' }, h('h2', {}, title)),
       h(
         'ul',
         { class: 'lines' },
@@ -575,6 +586,9 @@ export function createDashboard(app) {
           open ? h('button', { class: 'button small', onclick: () => go('#/workout') }, 'Open') : null,
           app.canContinue(session)
             ? h('button', { class: 'button small', onclick: () => app.continueWorkout(session) }, 'Continue')
+            : null,
+          !open && own.length && !app.routines.has(session)
+            ? h('button', { class: 'button small', onclick: () => app.routines.saveFrom(session) }, 'Save as routine')
             : null,
           h(
             'button',
@@ -1131,10 +1145,14 @@ export function createDashboard(app) {
 
     tabs,
 
-    /** Is there a half-typed value in a field that a render would throw away? */
+    /**
+     * Is there a half-typed value in a field that a render would throw away?
+     * A field with data-hold saves while typing, so it counts while in use.
+     */
     typing(root) {
       const el = document.activeElement;
-      return root.contains(el) && el.tagName === 'INPUT' && el.type !== 'checkbox' && el.value !== el.defaultValue;
+      if (!root.contains(el) || el.tagName !== 'INPUT' || el.type === 'checkbox') return false;
+      return 'hold' in el.dataset || el.value !== el.defaultValue;
     },
   };
 }

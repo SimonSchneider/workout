@@ -1,9 +1,13 @@
 // Pure logic: everything the app infers so the user doesn't have to choose.
 // No DOM, no storage. Functions take plain arrays of records.
 //
-//   session  { id, startedAt, endedAt }
+//   session  { id, startedAt, endedAt, routineId?, plan? }
 //   set      { id, sessionId, exerciseId, weight, reps, warmup, at }
 //   exercise { id, name }
+//   routine { id, name, exercises, createdAt }
+//
+// A workout started from a routine copies its exercise ids into `plan`, so
+// that swapping one, or editing the routine later, stays apart.
 
 export const DEFAULT_EXERCISES = [
   'Squat',
@@ -31,8 +35,8 @@ export const DEFAULT_EXERCISES = [
 
 const FIRST_SET = { weight: 20, reps: 8 }; // empty bar, for a never-seen exercise
 const WARMUP_RATIO = 0.9; // below this share of the usual working weight = warm-up
-const ROUTINE_WINDOW = 12; // how many past sessions to look at
-const SAME_ROUTINE = 0.5; // Jaccard similarity that counts as "the same routine"
+const HISTORY_WINDOW = 12; // how many past sessions to look at
+const SAME_KIND = 0.5; // Jaccard similarity that counts as "the same kind of workout"
 
 const byAt = (a, b) => a.at - b.at || (a.id < b.id ? -1 : 1);
 
@@ -136,15 +140,15 @@ function jaccard(a, b) {
 /**
  * Exercises the user will probably do next, in order.
  * Mid-workout: the rest of the past session that looks most like this one.
- * Before the first set: whichever routine in the rotation is due, i.e. the
+ * Before the first set: whichever kind of workout in the rotation is due, i.e. the
  * one done least recently (A/B/A/B -> the one that wasn't last).
  */
-export function suggestRoutine(sessions, sets, sessionId) {
+export function suggestFromHistory(sessions, sets, sessionId) {
   const done = sessionId ? exerciseOrder(sets, sessionId) : [];
   const past = sessions
     .filter((s) => s.id !== sessionId)
     .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, ROUTINE_WINDOW)
+    .slice(0, HISTORY_WINDOW)
     .map((s) => exerciseOrder(sets, s.id))
     .filter((list) => list.length);
   if (!past.length) return [];
@@ -158,24 +162,93 @@ export function suggestRoutine(sessions, sets, sessionId) {
     }
   }
   if (!template) {
-    // Group into routines, most recently done first.
-    const routines = [];
+    // Group into kinds of workout, most recently done first.
+    const kinds = [];
     for (const list of past) {
-      const match = routines.find((r) => jaccard(r.list, list) >= SAME_ROUTINE);
+      const match = kinds.find((k) => jaccard(k.list, list) >= SAME_KIND);
       if (match) match.count++;
-      else routines.push({ list, count: 1 });
+      else kinds.push({ list, count: 1 });
     }
-    // Ignore one-off sessions when there are routines that repeat.
-    const repeated = routines.filter((r) => r.count > 1);
-    template = (repeated.length ? repeated : routines).at(-1).list;
+    // Ignore one-off sessions when there are kinds that repeat.
+    const repeated = kinds.filter((k) => k.count > 1);
+    template = (repeated.length ? repeated : kinds).at(-1).list;
   }
   return template.filter((id) => !done.includes(id));
 }
 
+/**
+ * What is left of a plan, in the order to offer it: onwards from the current
+ * exercise (or else the last one done), then whatever was skipped before it.
+ */
+export function remainingPlan(plan, done, currentId = null) {
+  const anchor = plan.includes(currentId) ? currentId : done.findLast((id) => plan.includes(id));
+  const from = plan.indexOf(anchor) + 1;
+  return [...plan.slice(from), ...plan.slice(0, from)].filter(
+    (id) => id !== currentId && !done.includes(id),
+  );
+}
+
+/** A plan with one exercise replaced. One that is in it already is not added twice. */
+export function swapInPlan(plan, from, to) {
+  return plan.includes(to) ? plan : plan.map((id) => (id === from ? to : id));
+}
+
+/** Routines in the order they were made. */
+export function sortRoutines(routines) {
+  return [...routines].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+}
+
+/**
+ * The routine that is due: the one done least recently, starting with those
+ * never done, in the order they were made. Workouts that were not started from
+ * a routine count for the one they look most like, so a routine made from
+ * what you already do is not due again right away.
+ */
+export function dueRoutine(routines, sessions, sets) {
+  const usable = sortRoutines(routines).filter((t) => t.exercises.length);
+  if (usable.length < 2) return usable[0] ?? null;
+
+  const done = new Map(); // session id -> exercise ids
+  for (const s of sets) {
+    if (!done.has(s.sessionId)) done.set(s.sessionId, new Set());
+    done.get(s.sessionId).add(s.exerciseId);
+  }
+  const waiting = new Set(usable);
+  for (const session of [...sessions].sort((a, b) => b.startedAt - a.startedAt)) {
+    if (waiting.size === 1) break;
+    if (!done.has(session.id)) continue;
+    let match = usable.find((t) => t.id === session.routineId);
+    if (!match) {
+      const list = [...done.get(session.id)];
+      let most = 0;
+      for (const t of usable) {
+        const alike = jaccard(t.exercises, list);
+        if (alike >= SAME_KIND && alike > most) [most, match] = [alike, t];
+      }
+    }
+    waiting.delete(match);
+  }
+  return [...waiting][0];
+}
+
+/** The first of "Workout A", "Workout B", ... that is not taken. */
+export function defaultRoutineName(routines) {
+  const taken = new Set(routines.map((t) => t.name));
+  for (let i = 0; ; i++) {
+    const name = `Workout ${i < 26 ? String.fromCharCode(65 + i) : i + 1}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
 /** Everything the exercise picker shows, most likely first. */
-export function suggestExercises({ sessions, sets, exercises, sessionId }) {
+export function suggestExercises({ sessions, sets, exercises, routines = [], sessionId }) {
   const known = new Map(exercises.map((e) => [e.id, e]));
-  const suggested = suggestRoutine(sessions, sets, sessionId).filter((id) => known.has(id));
+  // A started workout sticks to what it was started with, routine or not.
+  const session = sessions.find((s) => s.id === sessionId);
+  const plan = session ? session.plan : dueRoutine(routines, sessions, sets)?.exercises;
+  const suggested = plan
+    ? remainingPlan(plan, session ? exerciseOrder(sets, sessionId) : [])
+    : suggestFromHistory(sessions, sets, sessionId).filter((id) => known.has(id));
 
   const lastUsed = new Map();
   for (const s of sets) lastUsed.set(s.exerciseId, Math.max(lastUsed.get(s.exerciseId) ?? 0, s.at));
@@ -187,7 +260,10 @@ export function suggestExercises({ sessions, sets, exercises, sessionId }) {
     )
     .map((e) => e.id);
 
-  const more = DEFAULT_EXERCISES.filter((name) => !known.has(exerciseId(name)));
+  const more = DEFAULT_EXERCISES.filter((name) => {
+    const id = exerciseId(name);
+    return !known.has(id) && !suggested.includes(id);
+  });
   return { suggested, recent, more };
 }
 

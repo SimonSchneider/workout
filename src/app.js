@@ -5,6 +5,7 @@ import { createSync } from './sync.js';
 import { createAccounts } from './accounts.js';
 import * as L from './logic.js';
 import { createDashboard } from './dashboard.js';
+import { createRoutines } from './routines.js';
 
 const WEIGHT_STEP = 2.5;
 const REST_STEP = 15; // seconds
@@ -27,6 +28,7 @@ const ui = {
   exerciseId: null, // exercise being logged
   draft: null, // the set about to be logged
   pickerPushed: false, // picker was opened from the workout screen (so "back" returns there)
+  swap: null, // exercise of the plan that the one picked next replaces
   tick: null, // per-second updater of the current view
   keepAwake: false, // a workout is on screen
 };
@@ -45,17 +47,31 @@ const activeSession = () =>
     .filter((s) => !s.endedAt)
     .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null;
 const suggestions = (sessionId) =>
-  L.suggestExercises({ sessions: sessions(), sets: sets(), exercises: exercises(), sessionId });
+  L.suggestExercises({
+    sessions: sessions(),
+    sets: sets(),
+    exercises: exercises(),
+    routines: store.all('routine'),
+    sessionId,
+  });
+const dueRoutine = () => L.dueRoutine(store.all('routine'), sessions(), sets());
+const startLabel = () => (dueRoutine() ? `Start ${dueRoutine().name}` : 'Start workout');
+const routineName = (session) => store.get(session.routineId)?.name;
 
 const restTarget = () => Number(localStorage.getItem(REST_KEY)) || REST_DEFAULT;
 const setCount = (n) => `${n} ${n === 1 ? 'set' : 'sets'}`;
 
 // ---- actions ----------------------------------------------------------
 
-function startWorkout() {
+/** Start the routine that is due, another one, or with null none at all. */
+function startWorkout(routine = dueRoutine()) {
   navigator.storage?.persist?.().catch(() => {});
   primeAudio();
-  const session = store.put('session', { startedAt: Date.now(), endedAt: null });
+  const session = store.put('session', {
+    startedAt: Date.now(),
+    endedAt: null,
+    ...(routine && { routineId: routine.id, plan: routine.exercises }),
+  });
   ui.exerciseId = suggestions(session.id).suggested[0] ?? null;
   ui.draft = null;
   go('#/workout');
@@ -126,6 +142,11 @@ function closeStaleSessions() {
 function chooseExercise(name) {
   const id = L.exerciseId(name);
   if (!store.get(id)) store.put('exercise', { id, name: L.cleanName(name) });
+  const session = activeSession();
+  if (ui.swap && session?.plan) {
+    store.put('session', { id: session.id, plan: L.swapInPlan(session.plan, ui.swap, id) });
+  }
+  ui.swap = null;
   ui.exerciseId = id;
   ui.draft = null;
   if (ui.pickerPushed) back();
@@ -502,8 +523,8 @@ function homeView(active) {
       )
     : h(
         'button',
-        { class: 'btn primary huge', onclick: startWorkout },
-        'Start workout',
+        { class: 'btn primary huge', onclick: () => startWorkout() },
+        h('span', { class: 'cut' }, startLabel()),
         next.length ? h('small', {}, next.join(' · ')) : null,
       );
 
@@ -514,7 +535,7 @@ function homeView(active) {
       h(
         'div',
         { class: 'card-head' },
-        h('strong', {}, L.fmtDay(session.startedAt)),
+        h('strong', {}, [L.fmtDay(session.startedAt), routineName(session)].filter(Boolean).join(' · ')),
         h('span', {}, L.fmtDuration(session.endedAt - session.startedAt)),
       ),
       L.summarize(allSets, session.id).map((g) =>
@@ -534,7 +555,7 @@ function homeView(active) {
     start,
     active
       ? h('button', { class: 'btn ghost discard', onclick: () => discardWorkout(active) }, 'Discard workout')
-      : null,
+      : routines.starts(),
     past.length
       ? [h('h2', {}, 'History'), past.map(card)]
       : h('p', { class: 'empty' }, 'Your workouts will show up here.'),
@@ -559,6 +580,7 @@ function workoutView(session) {
   ui.exerciseId ??= inSession.at(-1)?.exerciseId ?? suggestions(session.id).suggested[0] ?? null;
   if (!ui.exerciseId) {
     ui.pickerPushed = false;
+    ui.swap = null;
     go('#/pick', true);
     return null;
   }
@@ -648,9 +670,12 @@ function workoutView(session) {
 
   // -- what else happened / happens in this workout
   const others = L.summarize(allSets, session.id).filter((g) => g.exerciseId !== exId);
-  const nextId = suggestions(session.id).suggested.find((id) => id !== exId);
-  const openPicker = () => {
+  const nextId = session.plan
+    ? L.remainingPlan(session.plan, L.exerciseOrder(allSets, session.id), exId)[0]
+    : suggestions(session.id).suggested.find((id) => id !== exId);
+  const openPicker = (swap = null) => {
     ui.pickerPushed = true;
+    ui.swap = swap;
     go('#/pick');
   };
   const switchTo = (id) => {
@@ -665,13 +690,20 @@ function workoutView(session) {
     { class: 'view workout' },
     header({
       back,
-      title: elapsed,
+      title: routineName(session)
+        ? h('span', { class: 'workout-title' }, h('span', { class: 'cut' }, routineName(session)), elapsed)
+        : elapsed,
       action: h('button', { class: 'bar-action', onclick: () => finishWorkout(session) }, 'Finish'),
     }),
     rest,
     h(
       'button',
-      { class: 'exercise', onclick: openPicker, 'aria-label': `Exercise: ${nameOf(exId)}. Change` },
+      {
+        class: 'exercise',
+        // Changing an exercise of the plan before doing it means doing another one instead.
+        onclick: () => openPicker(!done.length && session.plan?.includes(exId) ? exId : null),
+        'aria-label': `Exercise: ${nameOf(exId)}. Change`,
+      },
       h('span', { class: 'exercise-name' }, nameOf(exId)),
       h('span', { class: 'exercise-change' }, 'Change'),
     ),
@@ -708,7 +740,7 @@ function workoutView(session) {
           nameOf(nextId),
         )
       : null,
-    h('button', { class: 'btn ghost', onclick: openPicker }, nextId ? 'Other exercise' : 'Next exercise'),
+    h('button', { class: 'btn ghost', onclick: () => openPicker() }, nextId ? 'Other exercise' : 'Next exercise'),
     others.length
       ? [
           h('h2', {}, 'Done today'),
@@ -735,23 +767,37 @@ function pickerView(session) {
   }
 
   const groups = [
-    ['Up next', suggested.map((id) => ({ id, name: nameOf(id) }))],
+    ['Up next', suggested.filter((id) => id !== ui.swap).map((id) => ({ id, name: nameOf(id) }))],
     ['Your exercises', recent.map((id) => ({ id, name: nameOf(id) }))],
     ['More', more.map((name) => ({ id: L.exerciseId(name), name }))],
   ];
 
+  return exercisePicker({
+    title: ui.swap ? `Instead of ${nameOf(ui.swap)}` : 'Exercise',
+    back,
+    groups,
+    onpick: chooseExercise,
+    hint: (id) => [
+      doneToday.has(id) ? '✓ ' : '',
+      lastWorking.has(id) ? L.fmtSet(lastWorking.get(id)) : '',
+    ],
+  });
+}
+
+/** A searchable list of exercises. Groups are [title, [{ id, name }]]. */
+function exercisePicker({ title, back, action, groups, onpick, hint, pressed }) {
   const list = h('div', { class: 'picker-list' });
   const row = ({ id, name }) =>
     h(
       'button',
-      { class: 'pick', onclick: () => chooseExercise(name) },
+      {
+        class: 'pick',
+        'data-key': `pick:${id}`,
+        'aria-pressed': pressed && String(pressed(id)),
+        onclick: () => onpick(name),
+      },
       h('span', {}, name),
-      h(
-        'span',
-        { class: 'pick-hint num' },
-        doneToday.has(id) ? '✓ ' : '',
-        lastWorking.has(id) ? L.fmtSet(lastWorking.get(id)) : '',
-      ),
+      h('span', { class: 'pick-hint num' }, hint(id)),
     );
   const fill = (query) => {
     const q = L.cleanName(query).toLowerCase();
@@ -766,7 +812,7 @@ function pickerView(session) {
       out.push(
         h(
           'button',
-          { class: 'pick add', onclick: () => chooseExercise(query) },
+          { class: 'pick add', onclick: () => onpick(query) },
           `Add “${L.cleanName(query)}”`,
         ),
       );
@@ -778,7 +824,7 @@ function pickerView(session) {
   return h(
     'main',
     { class: 'view picker' },
-    header({ back, title: 'Exercise' }),
+    header({ back, title, action }),
     h('input', {
       class: 'search',
       type: 'search',
@@ -823,6 +869,9 @@ function sessionView(session) {
     canContinue(session)
       ? h('button', { class: 'btn', onclick: () => continueWorkout(session) }, 'Continue this workout')
       : null,
+    session.endedAt && count && !routines.has(session)
+      ? h('button', { class: 'btn', onclick: () => routines.saveFrom(session) }, 'Save as routine')
+      : null,
     h(
       'button',
       {
@@ -866,17 +915,19 @@ function popped() {
 }
 
 function render() {
-  const [, name = '', arg] = location.hash.split('/');
+  const [, name = '', arg, page] = location.hash.split('/');
   const active = activeSession();
   ui.tick = null;
 
-  // Views of their own: logging a workout, and on a phone looking at one.
+  // Views of their own: logging a workout, routines, and on a phone looking at a workout.
   let view = null;
   if (name === 'workout' && active) view = workoutView(active);
   else if (name === 'pick' && active) view = pickerView(active);
+  else if (name === 'routines') view = routines.view(arg, page);
   else if (name === 'session' && arg && !wide.matches && store.get(arg)) view = sessionView(store.get(arg));
   else if (name === 'workout' || name === 'pick' || (name === 'session' && arg && !wide.matches)) return go('#/', true);
   else if (name && !['overview', 'session', 'exercises'].includes(name)) return go('#/', true);
+  if (!view && name === 'routines') return go('#/routines', true);
   if (!view && (name === 'workout' || name === 'pick')) return; // the view redirected
 
   if (wide.matches || (name && !view)) dashboard.show(root, name, arg, { live: view, active });
@@ -892,6 +943,18 @@ function rendered(name, active) {
   tick();
 }
 
+const routines = createRoutines({
+  store,
+  go,
+  back,
+  toast,
+  header,
+  exercisePicker,
+  nameOf,
+  dueRoutine,
+  startWorkout,
+});
+
 const dashboard = createDashboard({
   store,
   wide: () => wide.matches,
@@ -904,6 +967,9 @@ const dashboard = createDashboard({
   nameOf,
   activeSession,
   suggestions,
+  routines,
+  dueRoutine,
+  startLabel,
   startWorkout,
   discardWorkout,
   canContinue,
@@ -918,11 +984,12 @@ const dashboard = createDashboard({
 
 // Rebuilding the page in the middle of a click would swallow the click, and in
 // the middle of typing the text. Phones log with taps on views that are done by
-// then; the tables in wide windows have fields, so there a change waits for both.
+// then; the tables in wide windows and the routine editor have fields, so there
+// a change waits for both.
 const later = { timer: null, pressed: false, waiting: false };
 
 function renderSoon() {
-  if (!wide.matches) return render();
+  if (!wide.matches && !location.hash.startsWith('#/routines')) return render();
   clearTimeout(later.timer);
   later.timer = setTimeout(() => {
     later.waiting = later.pressed || dashboard.typing(root);
