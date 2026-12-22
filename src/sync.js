@@ -4,11 +4,14 @@
 // Everything it touches is passed in, so it runs in tests without a browser:
 //   store  the record store (pending, markSynced, merge, markAllDirty, saved)
 //   fetch  the browser's fetch, or a stand-in
-//   state  { get(), set({ scope, cursor }) }: where this device remembers
-//          which server and account it synced with, and how far it got
+//   state  { get(), set({ scope, account, cursor }), switchTo({ scope, account }) }:
+//          where this device remembers which server and account the store's
+//          records belong to, and how far it got (src/accounts.js)
 //
 // sync() resolves to one of:
 //   'ok'           everything is pushed and pulled
+//   'switched'     someone else is signed in now; nothing was sent, and the
+//                  page must reload to work with that account's records
 //   'signed-out'   the server wants a sign-in first
 //   'offline'      the server could not be reached
 //   'unavailable'  there is no sync server here (plain static hosting)
@@ -20,7 +23,7 @@ export function createSync({ store, fetch, state, url = 'api/sync', batchSize = 
   let running = null;
 
   async function exchange() {
-    let { scope = null, cursor = 0 } = state.get() ?? {};
+    let { scope = null, account, cursor = 0 } = state.get() ?? {};
     let startedOver = false;
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -44,15 +47,19 @@ export function createSync({ store, fetch, state, url = 'api/sync', batchSize = 
         return res.ok ? 'unavailable' : 'error';
       }
 
-      if (res.status === 409 && body?.scope && !startedOver) {
-        // Not the server and account this device last synced with (or the
-        // first sync ever): start from the beginning and send everything.
+      if (res.status === 409 && body?.scope && body.account) {
+        if (belongsToOther(body.account)) return switchTo(body);
+        if (startedOver) return 'error';
+        // The first sync ever, or the same account on a server that was set
+        // up afresh: start from the beginning and send everything.
         startedOver = true;
-        scope = body.scope;
-        cursor = 0;
         store.markAllDirty();
         if (!(await store.saved())) return 'error';
-        state.set({ scope, cursor });
+        // Another tab may have synced these records with its account meanwhile.
+        if (belongsToOther(body.account)) return switchTo(body);
+        ({ scope, account } = body);
+        cursor = 0;
+        state.set({ scope, account, cursor });
         continue;
       }
       if (!res.ok || !Array.isArray(body?.records)) return 'error';
@@ -62,10 +69,28 @@ export function createSync({ store, fetch, state, url = 'api/sync', batchSize = 
       // Only move the cursor once what was pulled is safely stored.
       if (!(await store.saved())) return 'error';
       cursor = body.cursor;
-      state.set({ scope, cursor });
+      account = body.account ?? account;
+      state.set({ scope, account, cursor });
       if (!body.more && !store.pending().length) return 'ok';
     }
     return 'error';
+  }
+
+  /**
+   * Do the store's records belong to an account other than this one? Yes if
+   * they were synced before accounts were remembered: without a way to tell,
+   * keeping them on the device is the safe answer.
+   */
+  function belongsToOther(account) {
+    const known = state.get();
+    return !!known && known.account !== account;
+  }
+
+  async function switchTo({ scope, account }) {
+    // The page is about to reload, so its last changes must be stored first.
+    if (!(await store.saved())) return 'error';
+    state.switchTo({ scope, account });
+    return 'switched';
   }
 
   return {

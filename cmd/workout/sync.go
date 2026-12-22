@@ -3,7 +3,7 @@ package main
 // The whole sync API is one call: POST /api/sync.
 //
 //	request   { scope, cursor, records }
-//	response  { scope, cursor, records, more }
+//	response  { scope, account, cursor, records, more }
 //
 // The client sends the records it changed, and the cursor it got last time.
 // The server keeps the newest version of each record (latest updatedAt wins,
@@ -12,8 +12,12 @@ package main
 //
 // scope names this database and this user. A client whose scope differs
 // (first sync, another account, or a server that was set up afresh) gets
-// 409 with the right scope, and then starts over from cursor 0 with all of
-// its records.
+// 409 with the right scope and account.
+//
+// account names the person, and stays the same when the server is set up
+// afresh. If it is the account the client's records belong to (or they belong
+// to nobody yet), the client starts over from cursor 0 with all of its
+// records. If not, it keeps them to itself and switches to other records.
 
 import (
 	"encoding/json"
@@ -35,6 +39,7 @@ type syncRequest struct {
 
 type syncResponse struct {
 	Scope   string            `json:"scope"`
+	Account string            `json:"account"`
 	Cursor  int64             `json:"cursor"`
 	Records []json.RawMessage `json:"records"`
 	More    bool              `json:"more"`
@@ -51,7 +56,7 @@ WHERE excluded.updated_at > records.updated_at
    OR (excluded.updated_at = records.updated_at AND excluded.deleted AND NOT records.deleted)`
 
 func (a *app) sync(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.userID(r)
+	userID, account, ok := a.user(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "signed out"})
 		return
@@ -63,7 +68,7 @@ func (a *app) sync(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := fmt.Sprintf("%s.%d", a.instance, userID)
 	if req.Scope != scope {
-		writeJSON(w, http.StatusConflict, map[string]string{"scope": scope})
+		writeJSON(w, http.StatusConflict, map[string]string{"scope": scope, "account": account})
 		return
 	}
 
@@ -73,7 +78,7 @@ func (a *app) sync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server error"})
 		return
 	}
-	res.Scope = scope
+	res.Scope, res.Account = scope, account
 	writeJSON(w, http.StatusOK, res)
 }
 

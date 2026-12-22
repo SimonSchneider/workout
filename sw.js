@@ -2,7 +2,7 @@
 // Each request also refreshes its cache entry in the background, so a new
 // version shows up the next time the app is opened while online.
 
-const CACHE = 'workout-v2';
+const CACHE = 'workout-v3';
 const SHELL = [
   './',
   'index.html',
@@ -13,6 +13,7 @@ const SHELL = [
   'icon-180.png',
   'icon-192.png',
   'icon-512.png',
+  'src/accounts.js',
   'src/app.js',
   'src/charts.js',
   'src/dashboard.js',
