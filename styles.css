@@ -184,6 +184,12 @@ h2 {
   color: var(--muted);
 }
 
+.btn.discard {
+  min-height: 48px;
+  font-size: 16px;
+  font-weight: 550;
+}
+
 .btn.danger {
   border-color: var(--danger);
   background: none;
@@ -641,6 +647,7 @@ span.chip {
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom) + 24px);
   z-index: 10;
+  width: max-content;
   max-width: calc(100vw - 32px);
   padding: 14px 20px;
   border-radius: 999px;
@@ -648,6 +655,16 @@ span.chip {
   color: var(--bg);
   font-weight: 600;
   transform: translateX(-50%);
+}
+
+.toast-action {
+  margin: -8px -8px -8px 14px;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @media (prefers-reduced-motion: reduce) {

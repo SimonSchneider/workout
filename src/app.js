@@ -3,6 +3,7 @@ import { createStore } from './store.js';
 import { idbAdapter } from './idb.js';
 import { createSync } from './sync.js';
 import * as L from './logic.js';
+import { createDashboard } from './dashboard.js';
 
 const WEIGHT_STEP = 2.5;
 const REST_STEP = 15; // seconds
@@ -15,6 +16,7 @@ const ACCOUNT_KEY = 'workout.account'; // 'in' or 'out': what the server said la
 const SYNC_DELAY = 2000; // wait this long after a change before syncing
 
 const root = document.getElementById('app');
+const wide = matchMedia('(min-width: 1000px)'); // same width as in dashboard.css
 const store = createStore(idbAdapter('workout'));
 const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('workout') : null;
 
@@ -32,7 +34,10 @@ const ui = {
 const sessions = () => store.all('session');
 const sets = () => store.all('set');
 const exercises = () => store.all('exercise');
-const nameOf = (id) => store.get(id)?.name ?? 'Unknown';
+// Sets can outlive their exercise record (renamed on another device while this
+// one was offline). The id still tells what it was.
+const nameOf = (id) =>
+  store.get(id)?.name ?? (id.replace(/^ex-/, '').replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()) || 'Unknown');
 const activeSession = () =>
   sessions()
     .filter((s) => !s.endedAt)
@@ -66,9 +71,38 @@ function finishWorkout(session) {
   }
 }
 
+/** Only the latest workout can be picked up again, and only for a few hours. */
+function canContinue(session) {
+  return (
+    !!session.endedAt &&
+    !activeSession() &&
+    Date.now() - session.endedAt < STALE_AFTER &&
+    sessions().every((s) => s.startedAt <= session.startedAt)
+  );
+}
+
+function continueWorkout(session) {
+  store.put('session', { id: session.id, endedAt: null });
+  go('#/workout', true);
+}
+
 function deleteSession(session) {
   const ids = L.sessionSets(sets(), session.id).map((s) => s.id);
   store.remove([...ids, session.id]);
+}
+
+/** Throw away the workout in progress. Only asks if that loses logged sets. */
+function discardWorkout(session) {
+  const count = L.sessionSets(sets(), session.id).length;
+  const run = () => {
+    const before = [store.get(session.id), ...L.sessionSets(sets(), session.id)];
+    ui.exerciseId = null;
+    ui.draft = null;
+    deleteSession(session);
+    toast('Workout discarded', { label: 'Undo', action: () => store.putAll(before) });
+  };
+  if (!count) return run();
+  confirmSheet(`Discard this workout and its ${setCount(count)}?`, 'Discard workout', run);
 }
 
 /** Close workouts that were never finished, and extra ones if several are open. */
@@ -284,17 +318,26 @@ async function syncWakeLock(want) {
 
 // ---- small UI pieces --------------------------------------------------
 
-function toast(text) {
+/** A short message. With { label, action } it stays longer and gets a button. */
+function toast(text, undo) {
+  document.querySelector('.toast')?.remove();
   const el = h('div', { class: 'toast', role: 'status' }, text);
+  if (undo) {
+    const run = () => {
+      el.remove();
+      undo.action();
+    };
+    el.append(h('button', { class: 'toast-action', onclick: run }, undo.label));
+  }
   document.body.append(el);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.remove(), undo ? 10000 : 2600);
 }
 
 function header({ back, title, action }) {
   return h(
     'header',
     { class: 'bar' },
-    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: back }, '‹'),
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => back() }, '‹'),
     h('div', { class: 'bar-title' }, title),
     action ?? h('span', { class: 'bar-spacer' }),
   );
@@ -490,6 +533,9 @@ function homeView(active) {
     { class: 'view home' },
     h('h1', {}, 'Workout'),
     start,
+    active
+      ? h('button', { class: 'btn ghost discard', onclick: () => discardWorkout(active) }, 'Discard workout')
+      : null,
     past.length
       ? [h('h2', {}, 'History'), past.map(card)]
       : h('p', { class: 'empty' }, 'Your workouts will show up here.'),
@@ -752,10 +798,6 @@ function sessionView(session) {
   const prs = L.prSetIds(allSets);
   const groups = L.summarize(allSets, session.id);
   const count = groups.reduce((n, g) => n + g.sets.length, 0);
-  const canContinue =
-    !activeSession() &&
-    Date.now() - session.endedAt < STALE_AFTER &&
-    sessions().every((s) => s.startedAt <= session.startedAt);
   const end = session.endedAt ?? Date.now();
 
   return h(
@@ -779,25 +821,18 @@ function sessionView(session) {
         ),
       ),
     ),
-    canContinue
-      ? h(
-          'button',
-          {
-            class: 'btn',
-            onclick: () => {
-              store.put('session', { id: session.id, endedAt: null });
-              go('#/workout', true);
-            },
-          },
-          'Continue this workout',
-        )
+    canContinue(session)
+      ? h('button', { class: 'btn', onclick: () => continueWorkout(session) }, 'Continue this workout')
       : null,
     h(
       'button',
       {
         class: 'btn ghost danger-text',
         onclick: () =>
-          confirmSheet('Delete this workout?', 'Delete workout', () => deleteSession(session)),
+          confirmSheet('Delete this workout?', 'Delete workout', () => {
+            deleteSession(session);
+            back();
+          }),
       },
       'Delete workout',
     ),
@@ -807,16 +842,28 @@ function sessionView(session) {
 // ---- routing & render -------------------------------------------------
 
 // Each history entry remembers how deep into the app it is, so the on-screen
-// back button can use real history without ever leaving the app.
+// back button can use real history without ever leaving the app. Going back
+// also returns to where the page was scrolled to.
+const scrolls = new Map(); // depth -> scroll position when it was left
+let depth = history.state?.depth ?? 0;
+
 function go(hash, replace = false) {
-  const depth = (history.state?.depth ?? 0) + (replace ? 0 : 1);
+  if (!replace) scrolls.set(depth++, scrollY);
   history[replace ? 'replaceState' : 'pushState']({ depth }, '', hash);
   render();
+  scrollTo(0, 0);
 }
 
-function back() {
-  if (history.state?.depth > 0) history.back();
-  else go('#/', true);
+function back(fallback = '#/') {
+  if (depth > 0) history.back();
+  else go(fallback, true);
+}
+
+function popped() {
+  scrolls.set(depth, scrollY);
+  depth = history.state?.depth ?? 0;
+  render();
+  scrollTo(0, scrolls.get(depth) ?? 0);
 }
 
 function render() {
@@ -824,19 +871,76 @@ function render() {
   const active = activeSession();
   ui.tick = null;
 
-  let view;
+  // Views of their own: logging a workout, and on a phone looking at one.
+  let view = null;
   if (name === 'workout' && active) view = workoutView(active);
   else if (name === 'pick' && active) view = pickerView(active);
-  else if (name === 'session' && store.get(arg)) view = sessionView(store.get(arg));
-  else if (name) return go('#/', true);
-  else view = homeView(active);
-  if (!view) return; // the view redirected
+  else if (name === 'session' && arg && !wide.matches && store.get(arg)) view = sessionView(store.get(arg));
+  else if (name === 'workout' || name === 'pick' || (name === 'session' && arg && !wide.matches)) return go('#/', true);
+  else if (name && !['overview', 'session', 'exercises'].includes(name)) return go('#/', true);
+  if (!view && (name === 'workout' || name === 'pick')) return; // the view redirected
 
-  root.replaceChildren(view);
+  if (wide.matches || (name && !view)) dashboard.show(root, name, arg, { live: view, active });
+  else if (view) root.replaceChildren(view);
+  else root.replaceChildren(homeView(active), dashboard.tabs(''));
+  rendered(name, active);
+}
+
+function rendered(name, active) {
   scheduleRestAlert(active);
   ui.keepAwake = name === 'workout' || name === 'pick';
   syncWakeLock(ui.keepAwake);
   tick();
+}
+
+const dashboard = createDashboard({
+  store,
+  wide: () => wide.matches,
+  go,
+  back,
+  render,
+  toast,
+  sheet,
+  confirm: confirmSheet,
+  nameOf,
+  activeSession,
+  suggestions,
+  startWorkout,
+  discardWorkout,
+  canContinue,
+  continueWorkout,
+  syncLine,
+  exportData,
+  importData,
+  exerciseRenamed(from, to) {
+    if (ui.exerciseId === from) [ui.exerciseId, ui.draft] = [to, null];
+  },
+});
+
+// Rebuilding the page in the middle of a click would swallow the click, and in
+// the middle of typing the text. Phones log with taps on views that are done by
+// then; the tables in wide windows have fields, so there a change waits for both.
+const later = { timer: null, pressed: false, waiting: false };
+
+function renderSoon() {
+  if (!wide.matches) return render();
+  clearTimeout(later.timer);
+  later.timer = setTimeout(() => {
+    later.waiting = later.pressed || dashboard.typing(root);
+    if (!later.waiting) render();
+  });
+}
+
+function watchInput() {
+  const press = (on) => () => {
+    later.pressed = on;
+    if (!on && later.waiting) renderSoon();
+  };
+  addEventListener('pointerdown', press(true), true);
+  addEventListener('pointerup', press(false), true);
+  addEventListener('pointercancel', press(false), true);
+  addEventListener('focusout', () => later.waiting && renderSoon());
+  wide.addEventListener('change', render);
 }
 
 function tick() {
@@ -852,12 +956,14 @@ async function boot() {
   }
   closeStaleSessions();
 
-  store.subscribe(render);
+  store.subscribe(renderSoon);
+  watchInput();
   store.subscribe(syncSoon);
   // Keep other open tabs in step: they reload from disk once a write has landed.
   store.onSaved = () => tabs?.postMessage('saved');
   tabs?.addEventListener('message', () => store.load().catch(() => {}));
-  window.addEventListener('popstate', render);
+  history.scrollRestoration = 'manual';
+  window.addEventListener('popstate', popped);
   document.addEventListener('visibilitychange', () => {
     syncWakeLock(ui.keepAwake);
     tick();

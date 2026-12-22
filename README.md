@@ -21,10 +21,33 @@ Everything else is inferred:
 - **Next exercise**: the app works out which routine is due (A/B/A/B → the one you didn't do last) and offers the next exercise as one button.
 - **Rest timer**: starts on its own when a set is logged, and beeps/vibrates at the target (adjust with − / + on the timer).
 - **PR** badge when a working set is heavier than anything in earlier workouts.
+- Started one by mistake? **Discard workout** under *Resume workout* throws it away. It asks first if sets are logged, and can be undone for ten seconds.
 - A workout left open is closed automatically after 4 hours without a set.
 
 Tap any logged set to correct or delete it. *Export backup* / *Import backup*
 on the home screen save and restore all data as a JSON file.
+
+### Dashboard
+
+Next to the log there are three more screens, in the tab bar on a phone and in
+the sidebar on a computer:
+
+- **Overview**: this week, training days, progress per exercise, what is next, and the latest records.
+- **Workouts**: every workout, filtered by exercise if you like.
+- **Exercises**: top set, estimated one-rep max (Epley) and volume over time, full history, and the heaviest set by reps. Exercises can be renamed, merged (rename one to the other's name) and deleted.
+
+On a phone the app still opens on the log, and a workout's sets are corrected
+by tapping them. Tap a training day or a point in a chart to see what it is,
+and tap it again to open that workout.
+
+Windows of 1000 px and wider start on the overview and add what needs the room:
+
+- Sets in editable tables. Up, Down and Enter move between sets; type `BW` or 0 for bodyweight.
+- Changing a workout's date, start or length.
+- Adding a workout you did earlier, optionally with the sets of a recent one.
+
+Deletes, merges and moved workouts can be undone for ten seconds. Lime marks the
+main action and records, nothing else.
 
 Weights are in kg; a weight of 0 is shown as bodyweight (BW).
 
@@ -109,7 +132,11 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | File | What it does |
 | --- | --- |
 | `index.html`, `styles.css` | Shell and styling |
-| `src/app.js` | Views, navigation, rest timer |
+| `dashboard.css` | Styling of the dashboard, on top of `styles.css`: phones first, then wide windows |
+| `src/app.js` | Phone views, navigation, rest timer |
+| `src/dashboard.js` | Dashboard: overview, workouts, exercises |
+| `src/charts.js` | Line chart, sparkline and tooltip, as plain SVG |
+| `src/stats.js` | Numbers and multi-record edits behind the dashboard, as pure functions (tested) |
 | `src/logic.js` | All inference, as pure functions (tested) |
 | `src/store.js` | Record store with the sync surface (tested) |
 | `src/idb.js` | IndexedDB persistence adapter |
@@ -153,6 +180,10 @@ synced with (first sync, a server set up afresh, another account), the
 server answers 409 with the right scope and the device starts over: it sends
 all of its records and pulls everything. So an empty server is filled from
 the device, and signing in on a new hostname brings all workouts along.
+
+Because ids come from names, renaming an exercise gives it a new id and moves
+its sets there. Sets another device logged under the old name meanwhile keep
+showing under that name, and can be merged the same way.
 
 Known limits: signing in with a second account on the same device merges
 that device's workouts into the second account as well; and two edits of the

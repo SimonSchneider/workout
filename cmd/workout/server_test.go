@@ -400,6 +400,7 @@ func TestServesTheWebApp(t *testing.T) {
 		"/index.html":           "text/html",
 		"/src/app.js":           "text/javascript",
 		"/styles.css":           "text/css",
+		"/dashboard.css":        "text/css",
 		"/manifest.webmanifest": "application/manifest+json",
 		"/icon-192.png":         "image/png",
 	} {

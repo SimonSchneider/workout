@@ -159,3 +159,26 @@ test('dump round-trips through merge into an empty store', () => {
   assert.equal(other.all('set').length, 1);
   assert.equal(other.dump().length, 2, 'tombstone travels too');
 });
+
+test('putAll creates and updates in one go, and brings back deleted records', () => {
+  const { store } = setup();
+  const a = store.put('set', { weight: 60 });
+  store.remove(a.id);
+  let calls = 0;
+  store.subscribe(() => calls++);
+  const [back, fresh] = store.putAll([a, { type: 'exercise', name: 'Squat' }]);
+  assert.equal(calls, 1);
+  assert.equal(store.get(a.id).weight, 60);
+  assert.ok(back.updatedAt > a.updatedAt, 'newer than the delete, so it wins when synced');
+  assert.equal(store.get(fresh.id).name, 'Squat');
+});
+
+test('reloading never shows an empty store in between', async () => {
+  const { store } = setup();
+  store.put('set', { weight: 60 });
+  await store.saved();
+  const loading = store.load();
+  assert.equal(store.all('set').length, 1);
+  await loading;
+  assert.equal(store.all('set').length, 1);
+});

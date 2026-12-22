@@ -1,0 +1,1278 @@
+/* The dashboard (src/dashboard.js), on top of styles.css. Written for phones
+   first; the media queries at the end add the sidebar, the lists next to their
+   details and the tables of wide windows (1000px, same as in app.js).
+
+   Structure comes from alignment and hairlines, not from boxes. The accent
+   colour is used for two things only: the main action, and records. */
+
+:root {
+  --faint: #7d8594;
+  --rule: #23272e;
+  --hover: #15171b;
+  --selected: #20242a;
+  --chart-line: #aeb6c4;
+  --day-0: #181b1f;
+  --day-1: #3b424d;
+  --day-2: #67707f;
+  --day-3: #a3acbb;
+  --tabs: calc(env(safe-area-inset-bottom) + 56px);
+  --side-left: calc(env(safe-area-inset-left) + 16px);
+  --side-right: calc(env(safe-area-inset-right) + 16px);
+}
+
+.dash {
+  padding-bottom: var(--tabs);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.dash a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dash h1 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.dash h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Columns there is only room for in wide windows. */
+.wide {
+  display: none;
+}
+
+.dash :focus-visible {
+  outline-width: 2px;
+}
+
+.quiet {
+  color: var(--muted);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.pr-mark {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ---- controls ---- */
+
+.button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.button:hover {
+  border-color: #434a55;
+  background: var(--hover);
+}
+
+.button.small {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 550;
+}
+
+.button.main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.button.main:hover {
+  background: #d3f971;
+}
+
+.button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.button.danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.text-button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  text-align: left;
+}
+
+.text-button:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.choice {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 -10px;
+}
+
+.choice button {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.choice button:hover {
+  color: var(--text);
+}
+
+.choice button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+/* 16px or more, or iPhones zoom in on the field. */
+.dash input:is([type='text'], [type='search'], [type='date'], [type='time']),
+.form input:not([type='checkbox']),
+.form select {
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 16px;
+  outline: none;
+}
+
+.dash input:is([type='text'], [type='search'], [type='date'], [type='time']):focus,
+.form :is(input, select):focus {
+  border-color: var(--muted);
+}
+
+.dash ::placeholder {
+  color: var(--faint);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field > span:first-child {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.unit input {
+  color: var(--text);
+}
+
+.short {
+  width: 64px;
+}
+
+.when {
+  display: flex;
+  gap: 12px;
+}
+
+/* ---- phone navigation ---- */
+
+.tabs {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  display: flex;
+  height: var(--tabs);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.tabs a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: -1px;
+  border-top: 2px solid transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tabs a[aria-current] {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.tabs a:focus-visible {
+  outline-offset: -4px;
+}
+
+.view.home {
+  padding-bottom: calc(var(--tabs) + 20px);
+}
+
+body:has(.tabs) .toast {
+  bottom: calc(var(--tabs) + 16px);
+}
+
+/* ---- shared page parts ---- */
+
+.page {
+  padding: calc(env(safe-area-inset-top) + 28px) var(--side-right) 32px var(--side-left);
+}
+
+.page > h1 {
+  font-size: 28px;
+  letter-spacing: -0.025em;
+}
+
+.lead {
+  max-width: 62ch;
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+.page > .lead {
+  font-size: 16px;
+}
+
+.page > .lead + .button {
+  margin-top: 20px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+
+.columns {
+  display: grid;
+  gap: 36px;
+  margin-top: 36px;
+}
+
+.columns > div {
+  display: grid;
+  gap: 36px;
+  align-content: start;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  height: 48px;
+  padding: 0 6px;
+  border-top: 1px solid var(--rule);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.table :is(th, td):is(:last-child, :has(+ .wide)) {
+  padding-right: 0;
+}
+
+.table thead th {
+  height: 30px;
+  border-top: 0;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.table .num {
+  text-align: right;
+}
+
+.num-left {
+  font-variant-numeric: tabular-nums;
+}
+
+.table .end {
+  text-align: right;
+}
+
+.table .mid {
+  text-align: center;
+}
+
+.table:not(.edit) tbody tr {
+  cursor: pointer;
+}
+
+.table:not(.edit) tbody tr:hover a,
+.lines a:hover > span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lines li {
+  border-top: 1px solid var(--rule);
+}
+
+.lines li > a,
+.lines li:not(:has(a)) {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+}
+
+.lines small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lines .num {
+  flex: none;
+  text-align: right;
+}
+
+/* ---- overview ---- */
+
+.calendar-section {
+  margin-top: 32px;
+}
+
+.calendar {
+  display: grid;
+  grid-template: auto auto / 34px minmax(0, 1fr);
+  gap: 6px 0;
+}
+
+.months,
+.days {
+  display: grid;
+  grid-column: 2;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 3px;
+}
+
+.days {
+  grid-template-rows: repeat(7, auto);
+}
+
+.month {
+  overflow: visible;
+  height: 18px;
+  color: var(--faint);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.weekdays {
+  display: grid;
+  grid-row: 2;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 3px;
+  align-items: center;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.day {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--day-0);
+}
+
+.day.future {
+  background: none;
+}
+
+.day[data-level='1'] {
+  background: var(--day-1);
+}
+
+.day[data-level='2'] {
+  background: var(--day-2);
+}
+
+.day[data-level='3'] {
+  background: var(--day-3);
+}
+
+.day[data-level='record'] {
+  background: var(--accent);
+}
+
+.days a.day:hover {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.legend .day {
+  width: 12px;
+}
+
+.legend .day:first-of-type {
+  margin-left: 4px;
+}
+
+.legend .day[data-level='3'] {
+  margin-right: 4px;
+}
+
+.legend .day[data-level='record'] {
+  margin-left: 14px;
+  margin-right: 4px;
+}
+
+.lifts th[scope='row'] {
+  padding-block: 8px;
+  white-space: normal;
+  font-weight: 600;
+}
+
+.spark {
+  display: block;
+}
+
+.spark-line,
+.chart .line {
+  fill: none;
+  stroke: var(--chart-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.spark-line {
+  stroke: var(--faint);
+  stroke-width: 1.5;
+}
+
+.dot {
+  fill: var(--chart-line);
+}
+
+.dot.record {
+  fill: var(--accent);
+}
+
+/* ---- list and detail ---- */
+
+.list {
+  padding-bottom: 16px;
+}
+
+.list-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: calc(env(safe-area-inset-top) + 16px) var(--side-right) 8px var(--side-left);
+  background: var(--bg);
+}
+
+.list-head .section-head {
+  margin-bottom: 8px;
+}
+
+.list-head h1 {
+  font-size: 24px;
+}
+
+.filter {
+  width: 100%;
+}
+
+.group h2 {
+  display: flex;
+  justify-content: space-between;
+  padding: 16px var(--side-right) 6px var(--side-left);
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  margin: 0 var(--side-right) 0 var(--side-left);
+  padding: 9px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--rule);
+}
+
+.row-day {
+  flex: none;
+  width: 30px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.row-day b {
+  display: block;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-title,
+.row-facts {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-title {
+  font-weight: 550;
+}
+
+.row-facts {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.row-value {
+  flex: none;
+  color: var(--muted);
+}
+
+.none {
+  padding: 16px var(--side-right) 16px var(--side-left);
+}
+
+.detail {
+  padding: calc(env(safe-area-inset-top) + 8px) var(--side-right) 32px var(--side-left);
+}
+
+.detail-head {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-head .icon-btn {
+  width: 52px;
+}
+
+.detail-head h1 {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- one exercise ---- */
+
+.progress {
+  margin-top: 20px;
+}
+
+.chart {
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: pan-y; /* sideways drags move the crosshair */
+}
+
+.chart svg {
+  display: block;
+}
+
+.chart .grid {
+  stroke: var(--rule);
+}
+
+.chart .tick {
+  fill: var(--faint);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .dot {
+  stroke: var(--bg);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+.cross line {
+  stroke: #4a525f;
+}
+
+.cross circle {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.chart-empty {
+  padding: 40px 0;
+}
+
+.chart-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.record-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* The short table first, before a history that can be long. */
+.detail .columns > section:last-child:not(:first-child) {
+  order: -1;
+}
+
+.table th[scope='row'] {
+  font-variant-numeric: tabular-nums;
+}
+
+.set-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  padding: 10px 12px 10px 0;
+  white-space: nowrap;
+}
+
+/* ---- tooltip, dialogs, message ---- */
+
+.tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tip strong,
+.tip span {
+  display: block;
+}
+
+.tip strong {
+  font-size: 15px;
+}
+
+.tip span {
+  color: var(--muted);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  font-size: 16px;
+}
+
+.form select {
+  width: 100%;
+}
+
+.form-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.problem {
+  color: var(--danger);
+}
+
+/* ---- small phones ---- */
+
+/* The trend and the estimated 1RM are also on the page of each exercise. */
+@media (max-width: 374px) {
+  .lifts :is(th, td):nth-child(2),
+  .history :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
+
+/* ---- wide windows ---- */
+
+@media (min-width: 1000px) {
+  .dash {
+    display: grid;
+    grid-template-columns: 176px minmax(0, 1fr);
+    min-height: 100dvh;
+    padding: 0;
+    font-size: 15px;
+  }
+
+  .wide {
+    display: table-cell;
+  }
+
+  .button {
+    min-height: 38px;
+    font-size: 15px;
+  }
+
+  .button.small {
+    min-height: 32px;
+    font-size: 14px;
+  }
+
+  .text-button {
+    min-height: 0;
+    padding: 6px 0;
+    font-size: 14px;
+  }
+
+  .choice button {
+    min-height: 0;
+    padding: 4px 10px;
+    font-size: 14px;
+  }
+
+  .dash input:is([type='text'], [type='search'], [type='date'], [type='time']),
+  .form input:not([type='checkbox']),
+  .form select {
+    height: 36px;
+    font-size: 15px;
+  }
+
+  .when {
+    gap: 20px;
+  }
+
+  .section-head {
+    gap: 16px;
+  }
+
+  /* ---- sidebar ---- */
+
+  .side {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    height: 100dvh;
+    padding: 24px 12px;
+    border-right: 1px solid var(--rule);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .side .discard {
+    align-self: flex-start;
+    margin: -16px 0 -6px;
+    padding: 6px 12px;
+  }
+
+  .side .discard:hover {
+    color: var(--danger);
+  }
+
+  .side nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nav-link {
+    padding: 8px 12px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-weight: 550;
+  }
+
+  .nav-link:hover {
+    color: var(--text);
+  }
+
+  .nav-link[aria-current] {
+    background: var(--selected);
+    color: var(--text);
+  }
+
+  .side-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: auto;
+    padding: 0 12px;
+  }
+
+  .side .sync {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    font-size: 14px;
+  }
+
+  .side .sync .link {
+    padding: 6px 0;
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .side .sync .link:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  /* ---- overview ---- */
+
+  .page {
+    width: 100%;
+    max-width: 1240px;
+    padding: 36px 32px 56px;
+  }
+
+  .page > h1 {
+    font-size: 34px;
+  }
+
+  .page > .lead {
+    font-size: 17px;
+  }
+
+  .columns {
+    gap: 40px;
+    margin-top: 44px;
+  }
+
+  /* What's next and records, side by side below the progress table. */
+  .columns > div {
+    grid-template-columns: 1fr 1fr;
+    gap: 48px;
+  }
+
+  .table th,
+  .table td {
+    height: 44px;
+    padding: 0 12px;
+  }
+
+  .table :is(th, td):has(+ .wide) {
+    padding-right: 12px;
+  }
+
+  .calendar-section {
+    margin-top: 40px;
+  }
+
+  .legend {
+    width: auto;
+  }
+
+  /* ---- list and detail ---- */
+
+  .split {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  .list,
+  .detail {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--line) transparent;
+    scrollbar-width: thin;
+  }
+
+  .list {
+    position: relative;
+    padding-bottom: 24px;
+    border-right: 1px solid var(--rule);
+  }
+
+  .list-head {
+    padding: 24px 20px 12px;
+  }
+
+  .list-head .section-head {
+    margin-bottom: 12px;
+  }
+
+  .list-head h1 {
+    font-size: 20px;
+  }
+
+  .group h2 {
+    padding: 16px 20px 6px;
+  }
+
+  .row {
+    min-height: 0;
+    margin: 0 8px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    scroll-margin: 130px 0 24px;
+  }
+
+  .row + .row {
+    border-top: 0;
+  }
+
+  .row:hover {
+    background: var(--hover);
+  }
+
+  .row[aria-current] {
+    background: var(--selected);
+  }
+
+  .dash .row:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .none {
+    padding: 16px 20px;
+  }
+
+  .detail {
+    padding: 24px 24px 56px;
+  }
+
+  .detail > * {
+    max-width: 920px;
+  }
+
+  .detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .dash .detail h1 {
+    font-size: 22px;
+  }
+
+  .actions {
+    flex: none;
+  }
+
+  .progress {
+    margin-top: 28px;
+  }
+
+  .chart-empty {
+    padding: 60px 0;
+  }
+
+  /* ---- one workout ---- */
+
+  .detail > .when {
+    margin-top: 20px;
+  }
+
+  .workout-detail > * {
+    max-width: 660px;
+  }
+
+  .sets {
+    margin-top: 36px;
+  }
+
+  .sets h2 a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* Fixed columns, so the tables of one workout line up with each other. */
+  .edit {
+    table-layout: fixed;
+  }
+
+  .edit th:nth-child(2),
+  .edit th:nth-child(3) {
+    width: 88px;
+  }
+
+  .edit th:nth-child(4) {
+    width: 88px;
+  }
+
+  .edit th:nth-child(6) {
+    width: 42px;
+  }
+
+  .edit th:nth-child(7) {
+    width: 44px;
+  }
+
+  .edit th,
+  .edit td {
+    height: 40px;
+    padding: 0 10px;
+  }
+
+  .edit th:first-child {
+    width: 32px;
+  }
+
+  .set-no {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .edit .warm :is(.set-no, .cell) {
+    color: var(--warm);
+  }
+
+  .edit thead .num {
+    padding-right: 20px;
+  }
+
+  .dash input.cell[type='text'] {
+    width: 76px;
+    height: 32px;
+    border-color: transparent;
+    background: none;
+    font-weight: 600;
+    text-align: right;
+  }
+
+  .dash .edit tr:hover input.cell {
+    border-color: var(--line);
+  }
+
+  .dash .edit input.cell:focus {
+    border-color: var(--muted);
+    background: var(--card);
+  }
+
+  .edit input[type='checkbox'] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--warm);
+    vertical-align: middle;
+  }
+
+  .remove {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--faint);
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  .remove:hover {
+    color: var(--danger);
+  }
+
+  .add-exercise {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 32px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+  }
+
+  .add-exercise p {
+    width: 100%;
+  }
+
+  .add-exercise input {
+    width: 240px;
+  }
+
+  .add-exercise .button {
+    min-height: 36px;
+  }
+
+  /* ---- dialogs, message ---- */
+
+  .sheet {
+    inset: 0;
+    width: fit-content;
+    min-width: 400px;
+    max-width: 460px;
+    height: fit-content;
+    margin: auto;
+    padding: 24px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+
+  .sheet h2 {
+    font-size: 19px;
+  }
+
+  .form {
+    font-size: 15px;
+  }
+
+  .form-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .toast {
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  /* The view of a running workout, beside the sidebar. */
+  .dash .view {
+    width: 100%;
+    font-size: 17px;
+  }
+}
+
+@media (min-width: 1141px) {
+  .dash {
+    grid-template-columns: 208px minmax(0, 1fr);
+  }
+  .side {
+    padding: 24px 16px;
+  }
+  .split {
+    grid-template-columns: minmax(320px, 2fr) minmax(0, 5fr);
+  }
+  .detail {
+    padding: 24px 28px 56px;
+  }
+  .dash .detail h1 {
+    font-size: 26px;
+  }
+  .edit th:first-child {
+    width: 52px;
+  }
+  .edit th:nth-child(2),
+  .edit th:nth-child(3) {
+    width: 104px;
+  }
+  .edit th:nth-child(4) {
+    width: 116px;
+  }
+  .edit th:nth-child(6) {
+    width: 56px;
+  }
+}
+
+@media (min-width: 1301px) {
+  .page {
+    padding: 44px 48px 64px;
+  }
+  .page .columns {
+    grid-template-columns: minmax(0, 1fr) 272px;
+    gap: 40px 56px;
+    align-items: start;
+  }
+  .page .columns > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+  }
+  .detail {
+    padding: 24px 40px 64px;
+  }
+  .detail .columns {
+    grid-template-columns: minmax(0, 1fr) 208px;
+  }
+  .detail .columns > section:last-child:not(:first-child) {
+    order: 0;
+  }
+}

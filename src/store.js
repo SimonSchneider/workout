@@ -32,8 +32,9 @@ export function createStore(adapter, { now = Date.now, uuid = randomId } = {}) {
     onSaved: () => {},
 
     async load() {
+      const saved = await adapter.loadAll();
       records.clear();
-      for (const r of await adapter.loadAll()) records.set(r.id, r);
+      for (const r of saved) records.set(r.id, r);
       changed();
     },
 
@@ -53,18 +54,24 @@ export function createStore(adapter, { now = Date.now, uuid = randomId } = {}) {
 
     /** Create (no id, or an unknown id) or update (existing id) a record. */
     put(type, fields) {
-      const prev = fields.id ? records.get(fields.id) : undefined;
-      const record = {
-        ...(prev && !prev.deleted ? prev : {}),
-        ...fields,
-        id: fields.id ?? uuid(),
-        type,
-        updatedAt: stamp(prev),
-        deleted: false,
-        dirty: true,
-      };
-      commit([record]);
-      return record;
+      return store.putAll([{ ...fields, type }])[0];
+    },
+
+    /** Like put, for several records in one write. Each carries its type. */
+    putAll(list) {
+      const out = list.map((fields) => {
+        const prev = fields.id ? records.get(fields.id) : undefined;
+        return {
+          ...(prev && !prev.deleted ? prev : {}),
+          ...fields,
+          id: fields.id ?? uuid(),
+          updatedAt: stamp(prev),
+          deleted: false,
+          dirty: true,
+        };
+      });
+      if (out.length) commit(out);
+      return out;
     },
 
     /** Tombstone one or more records. */

@@ -2,7 +2,15 @@
 //   h('button', { class: 'btn', onclick: fn }, 'Label')
 
 export function h(tag, props, ...children) {
-  const el = document.createElement(tag);
+  return build(document.createElement(tag), props, children);
+}
+
+/** The same for SVG elements. */
+export function svg(tag, props, ...children) {
+  return build(document.createElementNS('http://www.w3.org/2000/svg', tag), props, children);
+}
+
+function build(el, props, children) {
   for (const [key, value] of Object.entries(props ?? {})) {
     if (value == null || value === false) continue;
     if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
