@@ -1,24 +1,50 @@
-# Builds the server image and pushes it to the GitHub Container Registry:
+# Runs the tests, then builds the server image and pushes it to the GitHub
+# Container Registry:
 #   ghcr.io/<owner>/<repo>:latest   and   :<commit sha>
 #
-# It uses no actions from the marketplace, only git and docker as they come
-# on the runner, so there are no action versions to keep up to date.
+# Only main is published, and only when the tests pass. Pull requests just
+# run the tests.
+#
+# It uses no actions from the marketplace, only git, node, go and docker as
+# they come on the runner, so there are no action versions to keep up to date.
 
 name: Image
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch: # "Run workflow" button, e.g. to rebuild on a newer Go
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+
+      - name: JavaScript tests
+        run: npm test
+
+      # Go downloads the version go.mod asks for if the runner's is older.
+      - name: Go tests
+        run: go test ./...
+
   image:
+    needs: test # skipped when a test fails
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:

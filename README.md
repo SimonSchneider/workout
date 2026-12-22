@@ -90,8 +90,32 @@ At the provider (Pocket ID, Authelia, Keycloak, Google, ...) register
 reverse proxy that provides HTTPS.
 
 Everyone the provider lets through gets their own, separate account, so
-limit who may use the client at the provider. Back up by copying the
-database file; moving that file to another host moves all accounts.
+limit who may use the client at the provider.
+
+### Backup and restore
+
+```sh
+WORKOUT_DB=/path/to/workout.db ./workout backup workout-backup.db
+```
+
+This writes everything in the database to one file, and is safe while the
+server is running. An existing file of that name is replaced once the new
+backup is complete. Keep backups private: they hold everyone's workouts and
+sign-ins.
+
+Do not copy `workout.db` itself while the server runs. Recent workouts can
+still be in `workout.db-wal` next to it, and the copy would lack them.
+
+To restore, or to move all accounts to another host:
+
+1. Stop the server.
+2. Delete `workout.db-wal` and `workout.db-shm` if they exist. They belong to the old database and can damage the restored one.
+3. Copy the backup to `workout.db` (or wherever `WORKOUT_DB` points). The user the server runs as must be able to read and write it.
+4. Start the server.
+
+A restored server counts as a new one, so each device sends it all of its
+records at the next sync. Workouts logged after the backup come back that way,
+as long as a device still has them.
 
 ### Docker
 
@@ -104,9 +128,10 @@ docker run -d --name workout -p 8080:8080 -v workout-data:/data \
   workout
 ```
 
-Every push to `main` also builds this image for amd64 and arm64 and
-publishes it as `ghcr.io/simonschneider/workout`, tagged `latest` and with
-the commit id (`.github/workflows/image.yml`).
+Every push to `main` also runs the tests and, if they pass, builds this image
+for amd64 and arm64 and publishes it as `ghcr.io/simonschneider/workout`,
+tagged `latest` and with the commit id (`.github/workflows/image.yml`). Pull
+requests run the tests without publishing.
 
 The image is empty apart from the server binary and a list of root
 certificates (about 11 MB), so there is no operating system in it to keep
@@ -114,6 +139,26 @@ patched. It runs as user 65532 and keeps the database in `/data`: a named
 volume works as is, a host directory must be writable by that user. If your
 sign-in provider uses a certificate from a private authority, mount that
 authority's certificate and point `SSL_CERT_FILE` at it.
+
+To back up the running container, write the backup to the volume and copy it
+out:
+
+```sh
+docker exec workout /workout backup /data/backup.db
+docker cp workout:/data/backup.db workout-backup.db
+```
+
+To restore `workout-backup.db` from the current folder (the image has no shell,
+so a small one is borrowed to put the file in place):
+
+```sh
+docker stop workout
+docker run --rm -v workout-data:/data -v "$PWD":/backup:ro busybox sh -c '
+  rm -f /data/workout.db-wal /data/workout.db-shm &&
+  cp /backup/workout-backup.db /data/workout.db &&
+  chown 65532:65532 /data/workout.db'
+docker start workout
+```
 
 ### Without a real provider
 
@@ -145,7 +190,7 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | `src/dom.js` | Ten-line element helper used instead of a framework |
 | `sw.js`, `manifest.webmanifest` | Offline cache and installability |
 | `web.go` | Embeds the files above into the Go binary |
-| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite |
+| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite, backup |
 | `tools/serve.js`, `tools/fake-oidc.js` | Development only: static server, stand-in sign-in provider |
 
 ## Data model and sync
@@ -205,6 +250,6 @@ showing under that name, and can be merged the same way.
 
 Known limits: two edits of the same record in the same millisecond on two
 devices can leave them different. And if a device last synced with a version
-that did not remember accounts, and the server is then set up afresh before it
-syncs again, there is no telling whose its workouts are: they stay on the
+that did not remember accounts, and the server is then set up afresh or
+restored from a backup before it syncs again, there is no telling whose its workouts are: they stay on the
 device in the `workout` database, but are neither shown nor sent.

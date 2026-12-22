@@ -11,6 +11,9 @@
 //	WORKOUT_ADDR                listen address, default :8080
 //	WORKOUT_DB                  database file, default workout.db
 //
+// "workout backup FILE" writes a snapshot of WORKOUT_DB to FILE instead, also
+// while a server is running on it. It needs none of the other variables.
+//
 // Register <WORKOUT_URL>/auth/callback as the redirect URI at the provider.
 package main
 
@@ -56,6 +59,16 @@ func main() {
 		issuer:       os.Getenv("WORKOUT_OIDC_ISSUER"),
 		clientID:     os.Getenv("WORKOUT_OIDC_CLIENT_ID"),
 		clientSecret: os.Getenv("WORKOUT_OIDC_CLIENT_SECRET"),
+	}
+	if args := os.Args[1:]; len(args) > 0 {
+		if len(args) != 2 || args[0] != "backup" {
+			log.Fatal("usage: workout               run the server\n       workout backup FILE   write a snapshot of the database to FILE")
+		}
+		if err := backupDB(cfg.dbPath, args[1]); err != nil {
+			log.Fatalf("backup: %v", err)
+		}
+		log.Printf("workout: backed up %s to %s", cfg.dbPath, args[1])
+		return
 	}
 	if cfg.baseURL == "" || cfg.issuer == "" || cfg.clientID == "" {
 		log.Fatal("set WORKOUT_URL, WORKOUT_OIDC_ISSUER and WORKOUT_OIDC_CLIENT_ID (see README.md)")

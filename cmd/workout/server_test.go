@@ -90,6 +90,7 @@ type harness struct {
 	t        *testing.T
 	url      string
 	provider *fakeProvider
+	dbPath   string
 }
 
 func newEnv(t *testing.T) *harness {
@@ -98,7 +99,8 @@ func newEnv(t *testing.T) *harness {
 
 // newEnvWith is a server with a new database, for an existing provider.
 func newEnvWith(t *testing.T, provider *fakeProvider) *harness {
-	db, instance, err := openDB(filepath.Join(t.TempDir(), "test db.sqlite"))
+	dbPath := filepath.Join(t.TempDir(), "test db.sqlite")
+	db, instance, err := openDB(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +117,7 @@ func newEnvWith(t *testing.T, provider *fakeProvider) *harness {
 		clientID:     "app",
 		clientSecret: "secret",
 	}, db, instance, workout.Web)
-	return &harness{t, server.URL, provider}
+	return &harness{t, server.URL, provider, dbPath}
 }
 
 // signIn returns a browser-like client that has gone through the sign-in flow.
