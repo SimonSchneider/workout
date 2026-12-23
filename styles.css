@@ -607,6 +607,105 @@ span.chip {
   font-weight: 500;
 }
 
+/* ---- routines ---- */
+
+.cut {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.starts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.starts .chip {
+  max-width: 100%;
+}
+
+.starts .link {
+  padding: 10px 6px;
+}
+
+.workout-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.workout-title .num {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.bar-title {
+  min-width: 0;
+}
+
+.routine-exercises {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.plan {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan li {
+  display: flex;
+  align-items: center;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+
+.plan-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.tool {
+  flex: none;
+  width: 44px;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 22px;
+}
+
+.tool:disabled {
+  opacity: 0.25;
+}
+
+/* Several are picked in a row, so Done stays in reach. */
+.picker:has(.bar-action) .bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-top: calc(-1 * (env(safe-area-inset-top) + 12px));
+  padding: calc(env(safe-area-inset-top) + 12px) 0 8px;
+  background: var(--bg);
+}
+
+.pick[aria-pressed='true'] {
+  background: var(--raised);
+}
+
+.pick[aria-pressed='true'] .pick-hint {
+  color: var(--text);
+}
+
 /* ---- bottom sheet & toast ---- */
 
 .sheet {

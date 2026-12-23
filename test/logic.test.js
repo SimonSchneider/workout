@@ -99,28 +99,28 @@ test('a manual warm-up flag from last time is remembered at the same weight', ()
 });
 
 test('no history: nothing to suggest', () => {
-  assert.deepEqual(L.suggestRoutine([], [], null), []);
+  assert.deepEqual(L.suggestFromHistory([], [], null), []);
 });
 
-test('A/B rotation suggests the routine that was not done last', () => {
+test('A/B rotation suggests the workout that was not done last', () => {
   const A = { squat: ['60x5'], bench: ['50x5'], row: ['40x5'] };
   const B = { squat: ['60x5'], press: ['30x5'], deadlift: ['80x5'] };
   const h = history([A, B, A, B]);
-  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, null), ['squat', 'bench', 'row']);
+  assert.deepEqual(L.suggestFromHistory(h.sessions, h.sets, null), ['squat', 'bench', 'row']);
 });
 
 test('a one-off session does not break the rotation', () => {
   const A = { squat: ['60x5'], bench: ['50x5'] };
   const B = { deadlift: ['80x5'], press: ['30x5'] };
   const h = history([{ curl: ['10x10'] }, A, B, A, B]);
-  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, null), ['squat', 'bench']);
+  assert.deepEqual(L.suggestFromHistory(h.sessions, h.sets, null), ['squat', 'bench']);
 });
 
 test('mid-workout, suggests the rest of the matching past session', () => {
   const A = { squat: ['60x5'], bench: ['50x5'], row: ['40x5'] };
   const B = { squat: ['60x5'], press: ['30x5'], deadlift: ['80x5'] };
   const h = history([A, B, A, { squat: ['60x5'], press: ['30x5'] }]);
-  assert.deepEqual(L.suggestRoutine(h.sessions, h.sets, 's4'), ['deadlift']);
+  assert.deepEqual(L.suggestFromHistory(h.sessions, h.sets, 's4'), ['deadlift']);
 });
 
 test('picker lists suggested, then recently used, then unused defaults', () => {
@@ -167,4 +167,74 @@ test('number helpers', () => {
   assert.equal(L.fmtClock(125000), '2:05');
   assert.equal(L.fmtDuration(52 * 60000), '52 min');
   assert.equal(L.fmtDuration(65 * 60000), '1 h 05');
+});
+
+// ---- routines ----------------------------------------------------------
+
+const PUSH = { id: 't1', name: 'Push', exercises: ['bench', 'press', 'dip'], createdAt: 1 };
+const PULL = { id: 't2', name: 'Pull', exercises: ['row', 'chin', 'curl'], createdAt: 2 };
+const LEGS = { id: 't3', name: 'Legs', exercises: ['squat', 'rdl'], createdAt: 3 };
+const day = (routine) => Object.fromEntries(routine.exercises.map((id) => [id, ['50x5']]));
+
+test('routines never done are due first, in the order they were made', () => {
+  assert.equal(L.dueRoutine([], [], []), null);
+  assert.equal(L.dueRoutine([LEGS, PULL, PUSH], [], []), PUSH);
+  const h = history([day(PUSH)]);
+  assert.equal(L.dueRoutine([LEGS, PULL, PUSH], h.sessions, h.sets), PULL);
+});
+
+test('the routine done longest ago is due, also after one was skipped', () => {
+  const h = history([day(PULL), day(PUSH), day(LEGS), day(PUSH)]);
+  assert.equal(L.dueRoutine([PUSH, PULL, LEGS], h.sessions, h.sets), PULL);
+});
+
+test('a workout counts for the routine it was started from, whatever was done', () => {
+  const h = history([day(PULL), { lunge: ['20x8'] }]);
+  h.sessions[1].routineId = 't1';
+  assert.equal(L.dueRoutine([PUSH, PULL], h.sessions, h.sets), PULL);
+  // Without that, or once that routine is gone, it looks like neither.
+  h.sessions[1].routineId = 'gone';
+  assert.equal(L.dueRoutine([PUSH, PULL], h.sessions, h.sets), PUSH);
+});
+
+test('routines without exercises and workouts without sets do not count', () => {
+  const empty = { id: 't0', name: 'Empty', exercises: [], createdAt: 0 };
+  assert.equal(L.dueRoutine([empty], [], []), null);
+  const h = history([{}]);
+  h.sessions[0].routineId = 't1';
+  assert.equal(L.dueRoutine([empty, PUSH, PULL], h.sessions, h.sets), PUSH);
+});
+
+test('a plan goes on after the current exercise, then returns to what was skipped', () => {
+  const plan = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(L.remainingPlan(plan, []), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(L.remainingPlan(plan, ['a'], 'b'), ['c', 'd']);
+  assert.deepEqual(L.remainingPlan(plan, ['a'], 'c'), ['d', 'b'], 'b was skipped');
+  assert.deepEqual(L.remainingPlan(plan, ['a', 'c'], 'x'), ['d', 'b'], 'an extra exercise');
+  assert.deepEqual(L.remainingPlan(plan, ['a', 'b', 'c', 'd'], 'd'), []);
+});
+
+test('swapping keeps the place in the plan and never adds an exercise twice', () => {
+  assert.deepEqual(L.swapInPlan(['a', 'b', 'c'], 'b', 'x'), ['a', 'x', 'c']);
+  assert.deepEqual(L.swapInPlan(['a', 'b', 'c'], 'b', 'c'), ['a', 'b', 'c']);
+});
+
+test('suggestions follow the due routine, and then the plan of the workout', () => {
+  const h = history([day(PUSH), {}]);
+  const args = { ...h, exercises: [], routines: [PUSH, PULL] };
+  assert.deepEqual(L.suggestExercises(args).suggested, PULL.exercises);
+  h.sessions[1].plan = ['squat', 'rdl'];
+  assert.deepEqual(L.suggestExercises({ ...args, sessionId: 's2' }).suggested, ['squat', 'rdl']);
+});
+
+test('a workout started without a routine keeps the automatic suggestions', () => {
+  const h = history([day(LEGS), {}]);
+  const exercises = LEGS.exercises.map((id) => ({ id, name: id }));
+  const out = L.suggestExercises({ ...h, exercises, routines: [PUSH, PULL], sessionId: 's2' });
+  assert.deepEqual(out.suggested, LEGS.exercises);
+});
+
+test('default routine names skip the ones that are taken', () => {
+  assert.equal(L.defaultRoutineName([]), 'Workout A');
+  assert.equal(L.defaultRoutineName([{ name: 'Workout A' }, { name: 'Push' }]), 'Workout B');
 });

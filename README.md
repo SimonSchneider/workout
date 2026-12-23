@@ -18,7 +18,8 @@ Everything else is inferred:
 
 - **Next set**: prefilled from the same set last time. If you add weight, the following sets repeat the new weight.
 - **Warm-up or working set**: guessed from the weight (clearly below last time's working weight, and before the first working set). One tap on *Warm-up* overrides it.
-- **Next exercise**: the app works out which routine is due (A/B/A/B → the one you didn't do last) and offers the next exercise as one button.
+- **Next exercise**: the app figures out which workout is due (A/B/A/B → the one you didn't do last) and offers the next exercise as one button.
+- **Your own plan**, if you want one: see *Routines* below.
 - **Rest timer**: starts on its own when a set is logged, and beeps/vibrates at the target (adjust with − / + on the timer).
 - **PR** badge when a working set is heavier than anything in earlier workouts.
 - Started one by mistake? **Discard workout** under *Resume workout* throws it away. It asks first if sets are logged, and can be undone for ten seconds.
@@ -26,6 +27,19 @@ Everything else is inferred:
 
 Tap any logged set to correct or delete it. *Export backup* / *Import backup*
 on the home screen save and restore all data as a JSON file.
+
+### Routines
+
+Working out what is due from past workouts needs a few of them to go by. If
+you would rather say it yourself, make routines: a name and a list of
+exercises in order, such as Push, Pull and Legs.
+
+- Make one from scratch (*Plan with routines* below the start button, or *Routines* in the sidebar), or open a workout you did and pick *Save as routine*.
+- The start button offers the routine you did longest ago, beginning with those you never did, in the order you made them. Any other one, or none, is one tap away below it.
+- During the workout, **Next** walks through the routine. Tap it without logging a set to skip an exercise; skipped ones are offered again at the end. *Change* on an exercise you have not started does another one in its place, just for today. *Other exercise* adds one.
+- Workouts started without a routine count for the one they look most like.
+
+Without routines, nothing changes.
 
 ### Dashboard
 
@@ -183,6 +197,7 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | `dashboard.css` | Styling of the dashboard, on top of `styles.css`: phones first, then wide windows |
 | `src/app.js` | Phone views, navigation, rest timer |
 | `src/dashboard.js` | Dashboard: overview, workouts, exercises |
+| `src/routines.js` | Routines: list, editor, and the buttons that start one |
 | `src/charts.js` | Line chart, sparkline and tooltip, as plain SVG |
 | `src/stats.js` | Numbers and multi-record edits behind the dashboard, as pure functions (tested) |
 | `src/logic.js` | All inference, as pure functions (tested) |
@@ -204,10 +219,16 @@ cheap. Everything is a record in one IndexedDB store:
 ```js
 { id, type, updatedAt, deleted, dirty, ...fields }
 
-session  { startedAt, endedAt }
+session  { startedAt, endedAt, routineId?, plan? }
 set      { sessionId, exerciseId, weight, reps, warmup, at }
 exercise { name }
+routine { name, exercises, createdAt }
 ```
+
+`exercises` and `plan` are lists of exercise ids. A workout started from a
+routine gets a copy of its list as `plan`, so swapping an exercise during the
+workout leaves the routine alone, and editing the routine leaves the workout
+alone.
 
 - **Ids never collide.** Sessions and sets get random UUIDs. Exercise ids come from the name (`ex-bench-press`), so the same exercise created offline on two devices merges into one.
 - **Deletes are tombstones** (`deleted: true`), so they can propagate.
