@@ -14,6 +14,8 @@ const STALE_AFTER = 4 * 60 * 60 * 1000; // an unfinished workout this old is clo
 const REST_KEY = 'workout.restTarget';
 const ACCOUNT_KEY = 'workout.account'; // 'in' or 'out': what the server said last
 const SWITCHED_KEY = 'workout.switched'; // set while reloading for another account
+const SCREEN_KEY = 'workout.screen'; // the home screen as last seen, for index.html to start with
+const SCREEN_CARDS = 10; // more than fit on a phone
 const SYNC_DELAY = 2000; // wait this long after a change before syncing
 
 const root = document.getElementById('app');
@@ -486,7 +488,7 @@ function confirmSheet(question, label, action) {
 
 // ---- views ------------------------------------------------------------
 
-function homeView(active) {
+function homeView(active, limit = Infinity) {
   const allSets = sets();
   const past = sessions()
     .filter((s) => s.endedAt)
@@ -536,7 +538,7 @@ function homeView(active) {
       ? h('button', { class: 'btn ghost discard', onclick: () => discardWorkout(active) }, 'Discard workout')
       : null,
     past.length
-      ? [h('h2', {}, 'History'), past.map(card)]
+      ? [h('h2', {}, 'History'), past.slice(0, limit).map(card)]
       : h('p', { class: 'empty' }, 'Your workouts will show up here.'),
     h(
       'footer',
@@ -885,6 +887,17 @@ function render() {
   rendered(name, active);
 }
 
+/** Keep the home screen for index.html to show while the app loads next time. */
+function saveScreen() {
+  if (wide.matches) return;
+  const html = [homeView(activeSession(), SCREEN_CARDS), dashboard.tabs('')].map((el) => el.outerHTML).join('');
+  try {
+    localStorage.setItem(SCREEN_KEY, JSON.stringify({ db: accounts.db, html }));
+  } catch {
+    /* no room or blocked: the next start is just less quick */
+  }
+}
+
 function rendered(name, active) {
   scheduleRestAlert(active);
   ui.keepAwake = name === 'workout' || name === 'pick';
@@ -966,11 +979,14 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     syncWakeLock(ui.keepAwake);
     tick();
+    if (document.visibilityState === 'hidden') saveScreen();
     if (document.visibilityState === 'visible' && sync.account === 'in') syncNow();
   });
   window.addEventListener('online', () => sync.account === 'in' && syncNow());
   setInterval(tick, 500);
+  root.inert = false; // index.html may have put the last screen there
   render();
+  setTimeout(saveScreen, 1000); // in case the app is killed without being hidden first
   if (sessionStorage.getItem(SWITCHED_KEY)) {
     sessionStorage.removeItem(SWITCHED_KEY);
     toast('Switched account. The other account’s workouts stay on this device.');
