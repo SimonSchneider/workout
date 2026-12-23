@@ -56,6 +56,9 @@ When the app is served by the Go server, the home screen also shows
 them and fetched whenever the app is opened. Without a connection the app
 works as usual and catches up later.
 
+On a phone the home screen appears at once when the app is opened: it is kept
+as it was last seen, and shown until the app has loaded.
+
 ## Running it
 
 ```sh

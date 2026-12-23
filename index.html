@@ -14,9 +14,36 @@
     <link rel="apple-touch-icon" href="icon-180.png" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="dashboard.css" />
+    <!-- Every module at once, instead of finding out about them one import at a time. -->
+    <link rel="modulepreload" href="src/app.js" />
+    <link rel="modulepreload" href="src/dom.js" />
+    <link rel="modulepreload" href="src/store.js" />
+    <link rel="modulepreload" href="src/idb.js" />
+    <link rel="modulepreload" href="src/sync.js" />
+    <link rel="modulepreload" href="src/accounts.js" />
+    <link rel="modulepreload" href="src/logic.js" />
+    <link rel="modulepreload" href="src/dashboard.js" />
+    <link rel="modulepreload" href="src/stats.js" />
+    <link rel="modulepreload" href="src/charts.js" />
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // Show the home screen as it was last left, until the app has loaded and
+      // draws the real one. saveScreen() in src/app.js writes it.
+      try {
+        const screen = JSON.parse(localStorage.getItem('workout.screen'));
+        const db = localStorage.getItem('workout.db') ?? 'workout'; // see src/accounts.js
+        const home = ['', '#/'].includes(location.hash) && !matchMedia('(min-width: 1000px)').matches;
+        if (home && screen?.db === db) {
+          const app = document.getElementById('app');
+          app.inert = true; // its buttons do nothing yet
+          app.innerHTML = screen.html;
+        }
+      } catch {
+        /* nothing saved, or storage is blocked: the app draws the first screen */
+      }
+    </script>
     <noscript>This app needs JavaScript.</noscript>
     <script type="module" src="src/app.js"></script>
   </body>
