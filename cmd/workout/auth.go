@@ -1,16 +1,18 @@
 package main
 
-// Sign-in with any OpenID Connect provider, using only the standard library.
+// Sessions, and sign-in with any OpenID Connect provider, using only the standard library.
 //
 // The flow is the authorization-code flow with PKCE. After the code is
 // exchanged, the user's identity is read from the provider's userinfo
 // endpoint with the fresh access token, so no ID-token (JWT) handling is
 // needed. A user is the pair (issuer, sub); there are no passwords here.
+// passkeys.go has the other way to sign in.
 
 import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -218,7 +220,7 @@ func (a *app) callback(w http.ResponseWriter, r *http.Request) {
 		a.authFailed(w, err)
 		return
 	}
-	token, err := a.startSession(r.Context(), sub, name)
+	token, err := a.signInAs(r.Context(), sub, name)
 	if err != nil {
 		a.authFailed(w, err)
 		return
@@ -256,8 +258,8 @@ func hashToken(token string) []byte {
 	return h[:]
 }
 
-func (a *app) startSession(ctx context.Context, sub, name string) (string, error) {
-	now := a.now()
+// signInAs starts a session for a user of the provider.
+func (a *app) signInAs(ctx context.Context, sub, name string) (string, error) {
 	var userID int64
 	err := a.db.QueryRowContext(ctx, `
 		INSERT INTO users (issuer, sub, name) VALUES (?, ?, ?)
@@ -266,12 +268,24 @@ func (a *app) startSession(ctx context.Context, sub, name string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if _, err := a.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
+	return a.startSession(ctx, a.db, userID, nil)
+}
+
+// execer is the database or a transaction.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// startSession returns the token of a new session. passkeyID is the passkey
+// that it was started with, or nil.
+func (a *app) startSession(ctx context.Context, db execer, userID int64, passkeyID any) (string, error) {
+	now := a.now()
+	if _, err := db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
 		return "", err
 	}
 	token := randomToken(32)
-	_, err = a.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-		hashToken(token), userID, now.Add(sessionLife).Unix())
+	_, err := db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at, passkey_id) VALUES (?, ?, ?, ?)`,
+		hashToken(token), userID, now.Add(sessionLife).Unix(), passkeyID)
 	return token, err
 }
 

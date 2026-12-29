@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-
-	_ "modernc.org/sqlite"
 )
 
 const schema = `
@@ -38,29 +36,48 @@ CREATE TABLE IF NOT EXISTS records (
 	PRIMARY KEY (user_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS records_seq ON records (user_id, seq);
+-- A user who only has passkeys has the issuer "passkey" and a random sub.
+CREATE TABLE IF NOT EXISTS passkeys (
+	id         TEXT PRIMARY KEY, -- chosen by the device, as base64url
+	user_id    INTEGER NOT NULL REFERENCES users(id),
+	public_key BLOB NOT NULL,
+	name       TEXT NOT NULL,    -- the device it was made on
+	created_at INTEGER NOT NULL,
+	used_at    INTEGER NOT NULL
+);
+-- What devices were asked to sign, until they answer. For a new passkey it also
+-- says what gives them the right to one.
+CREATE TABLE IF NOT EXISTS challenges (
+	hash       BLOB PRIMARY KEY,
+	purpose    TEXT NOT NULL,
+	link_hash  BLOB,             -- of the link they came with
+	user_id    INTEGER,          -- who the passkey is for, if they exist
+	sub        TEXT NOT NULL,    -- of a new user
+	name       TEXT NOT NULL,    -- of a new user
+	expires_at INTEGER NOT NULL
+);
+-- Links that add a passkey to an account, or invite someone to a new one.
+CREATE TABLE IF NOT EXISTS links (
+	hash       BLOB PRIMARY KEY,
+	user_id    INTEGER,          -- NULL for an invitation
+	expires_at INTEGER NOT NULL
+);
 `
 
 // openDB opens (and if needed creates) the database. It returns the
 // database's instance id: a random value made once per database file, so a
 // client can tell when it is talking to a different or recreated server.
 func openDB(path string) (*sql.DB, string, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := connect(path)
 	if err != nil {
 		return nil, "", err
 	}
 	// One connection: SQLite has a single writer anyway, and it keeps the
-	// settings below in force for every query.
+	// settings in force for every query.
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA busy_timeout = 5000",
-		"PRAGMA foreign_keys = ON",
-		schema,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			db.Close()
-			return nil, "", fmt.Errorf("set up database: %w", err)
-		}
+	if err := prepare(db); err != nil {
+		db.Close()
+		return nil, "", fmt.Errorf("set up database: %w", err)
 	}
 	if _, err := db.Exec(`INSERT OR IGNORE INTO meta (key, value) VALUES ('instance', ?)`, randomToken(9)); err != nil {
 		db.Close()
@@ -72,6 +89,22 @@ func openDB(path string) (*sql.DB, string, error) {
 		return nil, "", err
 	}
 	return db, instance, nil
+}
+
+func prepare(db *sql.DB) error {
+	for _, q := range append(settings, schema) {
+		if _, err := db.Exec(q); err != nil {
+			return err
+		}
+	}
+	// Databases from before there were passkeys lack this column. Removing a
+	// passkey ends the sessions that it started.
+	var has bool
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('sessions') WHERE name = 'passkey_id'`).Scan(&has); err != nil || has {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE sessions ADD COLUMN passkey_id TEXT`)
+	return err
 }
 
 func randomToken(bytes int) string {

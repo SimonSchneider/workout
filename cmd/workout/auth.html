@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d0e10" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Workout</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      .view p { color: var(--muted); }
+      .view .error { color: var(--danger); }
+      form { display: grid; gap: var(--gap); }
+      label { display: grid; gap: 6px; color: var(--muted); font-size: 15px; }
+      input {
+        width: 100%; min-height: 56px; padding: 10px 16px;
+        border: 1px solid var(--line); border-radius: var(--radius);
+        background: var(--card); color: var(--text); font-size: 18px;
+      }
+      .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+      .row span { flex: 1; }
+      .row .error { flex-basis: 100%; }
+      .row small { display: block; color: var(--muted); }
+      .link-card { display: grid; gap: var(--gap); }
+      a.btn { color: inherit; text-decoration: none; }
+      a.link { align-self: center; }
+    </style>
+  </head>
+  <body>
+    <main class="view home" id="page"></main>
+    <noscript>This page needs JavaScript.</noscript>
+    <script type="module" src="/auth/auth.js"></script>
+  </body>
+</html>

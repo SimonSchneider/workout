@@ -254,7 +254,11 @@ function syncLine() {
     : sync.failed
       ? 'Can’t reach the sync server'
       : 'Synced';
-  return [h('span', {}, text), h('button', { class: 'link', onclick: signOut }, 'Sign out')];
+  return [
+    h('span', {}, text),
+    h('button', { class: 'link', onclick: () => location.assign('auth/account') }, 'Account'),
+    h('button', { class: 'link', onclick: signOut }, 'Sign out'),
+  ];
 }
 
 function paintSync() {
