@@ -26,17 +26,17 @@ type config struct {
 	baseURL                        string
 	issuer, clientID, clientSecret string        // of the OpenID Connect provider, if any
 	passkeys                       *passkey.Site // nil when they are off
-	setupCode                      string
+	inviteOnly                     bool
 }
 
 type app struct {
-	db        *sql.DB
-	instance  string // identifies this database, see openDB
-	baseURL   string
-	oidc      *oidc // nil without a provider
-	passkeys  *passkey.Site
-	setupCode string
-	now       func() time.Time
+	db         *sql.DB
+	instance   string // identifies this database, see openDB
+	baseURL    string
+	oidc       *oidc // nil without a provider
+	passkeys   *passkey.Site
+	inviteOnly bool // new accounts take an invitation
+	now        func() time.Time
 }
 
 func env(key, fallback string) string {
@@ -53,7 +53,6 @@ func loadConfig() (config, error) {
 		issuer:       os.Getenv("WORKOUT_OIDC_ISSUER"),
 		clientID:     os.Getenv("WORKOUT_OIDC_CLIENT_ID"),
 		clientSecret: os.Getenv("WORKOUT_OIDC_CLIENT_SECRET"),
-		setupCode:    strings.TrimSpace(os.Getenv("WORKOUT_SETUP_CODE")),
 	}
 	if cfg.baseURL == "" {
 		return cfg, errors.New("set WORKOUT_URL")
@@ -76,21 +75,24 @@ func loadConfig() (config, error) {
 	if cfg.issuer == "" != (cfg.clientID == "") || cfg.issuer == "" && cfg.passkeys == nil {
 		return cfg, errors.New("set WORKOUT_OIDC_ISSUER and WORKOUT_OIDC_CLIENT_ID, or only WORKOUT_PASSKEYS=on")
 	}
-	if n := len(cfg.setupCode); n > 0 && n < minSetupCode {
-		// Nothing else keeps strangers from trying codes.
-		return cfg, fmt.Errorf("WORKOUT_SETUP_CODE must have at least %d characters", minSetupCode)
+	switch v := env("WORKOUT_SIGNUP", "open"); v {
+	case "open":
+	case "invite":
+		cfg.inviteOnly = true
+	default:
+		return cfg, fmt.Errorf("WORKOUT_SIGNUP must be open or invite, not %q", v)
 	}
 	return cfg, nil
 }
 
 func newApp(cfg config, db *sql.DB, instance string) *app {
 	a := &app{
-		db:        db,
-		instance:  instance,
-		baseURL:   strings.TrimRight(cfg.baseURL, "/"),
-		passkeys:  cfg.passkeys,
-		setupCode: cfg.setupCode,
-		now:       time.Now,
+		db:         db,
+		instance:   instance,
+		baseURL:    strings.TrimRight(cfg.baseURL, "/"),
+		passkeys:   cfg.passkeys,
+		inviteOnly: cfg.inviteOnly,
+		now:        time.Now,
 	}
 	if cfg.issuer != "" {
 		a.oidc = &oidc{

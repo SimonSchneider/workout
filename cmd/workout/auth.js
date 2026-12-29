@@ -30,7 +30,7 @@ const encode = (data) =>
     .replaceAll('=', '');
 const decode = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
 
-/** Creates a passkey. `by` says what gives them the right to: { setup, name }, { link, name } or nothing. */
+/** Creates a passkey. `by` says what gives them the right to: { signUp, name }, { link, name } or nothing. */
 async function createPasskey(by) {
   const { challenge, site, user, known } = await call('POST', 'passkeys/challenge', by);
   const made = await navigator.credentials.create({
@@ -108,22 +108,20 @@ async function attempt(button, run) {
 
 const action = (label, kind, run) => h('button', { class: `btn ${kind}`, onclick: (e) => attempt(e.currentTarget, run) }, label);
 
-/** Asks for a name, and creates an account. `by` is { setup: true } or { link }. */
+/** Asks for a name, and creates an account. `by` is { signUp: true } or { link }. */
 function newAccount(by) {
   const name = h('input', { required: true, maxlength: 100, autocomplete: 'name' });
-  const code = h('input', { required: true, type: 'password', autocomplete: 'off' });
   const button = h('button', { class: 'btn primary' }, 'Create account');
   const submit = (e) => {
     e.preventDefault();
     attempt(button, async () => {
-      await createPasskey(by.setup ? { setup: code.value, name: name.value } : { link: by.link, name: name.value });
+      await createPasskey({ ...by, name: name.value });
       toApp();
     });
   };
   return h(
     'form',
     { onsubmit: submit },
-    by.setup && h('label', {}, 'Setup code, from the server’s settings', code),
     h('label', {}, 'Your name', name),
     button,
     h('p', {}, 'There’s no password. You sign in with your face, finger or screen lock.'),
@@ -136,8 +134,6 @@ async function signInPage() {
   const options = await call('GET', 'options');
   if (!supported) {
     show('Sign in', h('p', {}, 'This browser can’t use passkeys. Try another one, or update this one.'), options.provider && provider(), back());
-  } else if (options.setup) {
-    show('Workout', h('p', {}, 'Create the first account.'), newAccount({ setup: true }), options.provider && provider(), back());
   } else {
     const go = async () => {
       await signIn();
@@ -147,7 +143,10 @@ async function signInPage() {
       'Sign in',
       h('p', {}, 'Your workouts then stay in step between your devices.'),
       action('Sign in with a passkey', 'primary', go),
-      options.provider ? provider() : h('p', {}, 'New here? Ask whoever runs this for an invitation.'),
+      options.provider && provider(),
+      options.signUp
+        ? [h('h2', {}, 'New here?'), newAccount({ signUp: true })]
+        : !options.provider && h('p', {}, 'New here? Ask whoever runs this for an invitation.'),
       back(),
     );
   }

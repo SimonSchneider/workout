@@ -12,7 +12,7 @@
 //	WORKOUT_OIDC_CLIENT_ID      (required without passkeys)
 //	WORKOUT_OIDC_CLIENT_SECRET  leave empty for a public client (PKCE only)
 //	WORKOUT_PASSKEYS            "on" to let people sign in with a passkey
-//	WORKOUT_SETUP_CODE          secret for creating the first account with a passkey
+//	WORKOUT_SIGNUP              who can create an account with a passkey: "open" for anyone (default), or "invite"
 //	WORKOUT_ADDR                listen address, default :8080
 //	WORKOUT_DB                  database file, default workout.db
 //

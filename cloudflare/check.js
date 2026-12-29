@@ -12,7 +12,6 @@ import { join } from 'node:path';
 
 const here = import.meta.dirname;
 const data = mkdtempSync(join(tmpdir(), 'workout-check-'));
-const setup = 'setup-code-for-tests';
 
 const freePort = () =>
   new Promise((ok) => {
@@ -119,7 +118,7 @@ function browser() {
 const set = (id, weight, updatedAt = Date.now() + 0.5) => ({ id, type: 'set', updatedAt, deleted: false, weight });
 
 try {
-  let worker = await startWorker({ WORKOUT_SETUP_CODE: setup });
+  let worker = await startWorker({});
   const sam = browser();
 
   const index = await sam.request('GET', '/');
@@ -132,10 +131,8 @@ try {
   assert.equal((await sam.sync('', 0)).status, 401);
   console.log('ok  serves the app');
 
-  assert.equal((await sam.create({ setup: 'not the setup code', name: 'Sam' })).status, 422);
-  assert.equal((await sam.create({ setup, name: 'Sam' })).status, 200);
-  assert.equal((await browser().create({ setup, name: 'Eve' })).status, 422, 'the setup code works once');
-  console.log('ok  creates the first account');
+  assert.equal((await sam.create({ signUp: true, name: 'Sam' })).status, 200);
+  console.log('ok  creates an account');
 
   const asked = await sam.sync('', 0);
   assert.equal(asked.status, 409);
@@ -154,17 +151,16 @@ try {
   assert.deepEqual(both.map((r) => r.status), [200, 200]);
   console.log('ok  syncs');
 
-  const { link } = (await sam.request('POST', '/auth/links', { invite: true })).json();
-  assert.ok(link.startsWith(`${origin}/auth/link#`), link);
   const kim = browser();
-  assert.equal((await kim.create({ link: link.split('#')[1], name: 'Kim' })).status, 200);
+  assert.equal((await kim.create({ signUp: true, name: 'Kim' })).status, 200);
   const kims = (await kim.sync('', 0)).json().scope;
   assert.deepEqual((await kim.sync(kims, 0)).json().records, []);
   assert.equal((await kim.sync(scope, 0)).status, 409);
-  console.log('ok  invites someone, who sees only their own workouts');
+  console.log('ok  keeps the workouts of a second account apart');
 
   await worker.stop();
-  worker = await startWorker({ WORKOUT_RECOVER: 'Sam' });
+  worker = await startWorker({ WORKOUT_RECOVER: 'Sam', WORKOUT_SIGNUP: 'invite' });
+  assert.equal((await browser().create({ signUp: true, name: 'Eve' })).status, 422, 'sign-up is closed');
   assert.equal((await sam.sync(scope, 1200)).json().records.length, 2, 'the session and data are kept');
   await sam.request('POST', '/auth/logout');
   assert.equal((await sam.sync(scope, 0)).status, 401);

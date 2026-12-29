@@ -3,14 +3,13 @@ package main
 // Sign-in with passkeys, for servers without a provider or next to one. The
 // checks are in internal/passkey; this decides who may have one.
 //
-// A new passkey takes something that entitles a person to it: the setup code
-// while there are no users, a link, or being signed in. Links and challenges
+// Anyone can create an account, unless WORKOUT_SIGNUP is "invite". Otherwise a
+// new passkey takes a link, or being signed in. Links and challenges
 // work once and only for a while, and are used up in the same transaction
 // that they take effect in.
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -27,7 +26,6 @@ import (
 
 const (
 	passkeyIssuer = "passkey" // real issuers are addresses
-	minSetupCode  = 16
 
 	challengeLife = 5 * time.Minute
 	deviceLife    = 10 * time.Minute // for someone with both devices at hand
@@ -38,7 +36,7 @@ const (
 // What a challenge is for.
 const (
 	forSignIn  = "signin"
-	forSetup   = "setup"  // the first account
+	forSignUp  = "signup" // a new account
 	forInvited = "invite" // a new account, by a link
 	forDevice  = "device" // another passkey, by a link
 	forMyself  = "myself" // another passkey, for whoever is signed in
@@ -80,14 +78,8 @@ func (a *app) passkeyRoutes(mux *http.ServeMux) {
 type object = map[string]any
 
 // options tells the sign-in page what there is to offer.
-func (a *app) options(r *http.Request, _ http.ResponseWriter) (any, error) {
-	setup := false
-	if a.setupCode != "" {
-		if err := a.db.QueryRowContext(r.Context(), `SELECT NOT EXISTS (SELECT 1 FROM users)`).Scan(&setup); err != nil {
-			return nil, err
-		}
-	}
-	return object{"provider": a.oidc != nil, "setup": setup}, nil
+func (a *app) options(*http.Request, http.ResponseWriter) (any, error) {
+	return object{"provider": a.oidc != nil, "signUp": !a.inviteOnly}, nil
 }
 
 func (a *app) signInChallenge(r *http.Request, _ http.ResponseWriter) (any, error) {
@@ -146,18 +138,21 @@ func (a *app) signIn(r *http.Request, w http.ResponseWriter) (any, error) {
 // newChallenge starts creating a passkey. One of the fields says what entitles
 // them to it; without any it is for whoever is signed in.
 func (a *app) newChallenge(r *http.Request, w http.ResponseWriter) (any, error) {
-	var req struct{ Name, Setup, Link string }
+	var req struct {
+		Name, Link string
+		SignUp     bool
+	}
 	if err := readJSON(w, r, &req); err != nil {
 		return nil, err
 	}
 	ctx := r.Context()
 	var c challenge
 	switch {
-	case req.Setup != "":
-		if a.setupCode == "" || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Setup)), []byte(a.setupCode)) != 1 {
-			return nil, refusal("That isn’t the setup code.")
+	case req.SignUp:
+		if a.inviteOnly {
+			return nil, errInviteOnly
 		}
-		c.purpose = forSetup
+		c.purpose = forSignUp
 	case req.Link != "":
 		c.linkHash = hashToken(req.Link)
 		user, err := a.link(ctx, a.db, c.linkHash)
@@ -241,13 +236,9 @@ func (a *app) addPasskey(r *http.Request, w http.ResponseWriter) (any, error) {
 			if err := expectRow(tx.ExecContext(ctx, `DELETE FROM links WHERE hash = ? AND expires_at > ?`, c.linkHash, now)); err != nil {
 				return err
 			}
-		case forSetup:
-			var users bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&users); err != nil {
-				return err
-			}
-			if users {
-				return refusal("The first account exists already.")
+		case forSignUp:
+			if a.inviteOnly {
+				return errInviteOnly
 			}
 		default:
 			return errTooLate
@@ -299,7 +290,7 @@ func (a *app) account(r *http.Request, _ http.ResponseWriter) (any, error) {
 		return nil, err
 	}
 	passkeys, err := a.listPasskeys(r.Context(), id)
-	return object{"name": name, "canUsePasskeys": a.passkeys != nil, "canInvite": a.passkeys != nil && owner, "passkeys": passkeys}, err
+	return object{"name": name, "canUsePasskeys": a.passkeys != nil, "canInvite": a.passkeys != nil && a.inviteOnly && owner, "passkeys": passkeys}, err
 }
 
 func (a *app) removePasskey(r *http.Request, _ http.ResponseWriter) (any, error) {
@@ -499,7 +490,10 @@ type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-const errTooLate = refusal("This took too long, or was already used. Try again, or ask for a new link.")
+const (
+	errTooLate    = refusal("This took too long, or was already used. Try again, or ask for a new link.")
+	errInviteOnly = refusal("You need an invitation to create an account here.")
+)
 
 var (
 	errSignedOut  = errors.New("signed out")

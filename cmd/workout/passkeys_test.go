@@ -22,8 +22,6 @@ import (
 	"github.com/SimonSchneider/workout/internal/passkeytest"
 )
 
-const testCode = "a long setup code"
-
 type passkeyServer struct {
 	t    *testing.T
 	app  *app
@@ -47,7 +45,7 @@ func newPasskeyServer(t *testing.T) *passkeyServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(config{baseURL: address, passkeys: &site, setupCode: testCode}, db, instance)
+	a := newApp(config{baseURL: address, passkeys: &site}, db, instance)
 	handler = a.handler(workout.Web)
 	return &passkeyServer{t, a, address, site, &harness{t: t, url: address}}
 }
@@ -141,26 +139,25 @@ func (s *passkeyServer) expect(what string, got, want int) {
 func (s *passkeyServer) owner() *person {
 	s.t.Helper()
 	p := s.person()
-	if status := p.create(rec{"setup": testCode, "name": "Alice"}); status != http.StatusOK {
-		s.t.Fatalf("set up: %d", status)
+	if status := p.create(rec{"signUp": true, "name": "Alice"}); status != http.StatusOK {
+		s.t.Fatalf("sign up: %d", status)
 	}
 	return p
 }
 
-func TestSetupCodeCreatesOnlyTheFirstAccount(t *testing.T) {
+func TestAnyoneCanSignUp(t *testing.T) {
 	s := newPasskeyServer(t)
-	eve := s.person()
-	s.expect("wrong code", eve.create(rec{"setup": "another long code", "name": "Eve"}), 422)
-	s.expect("no name", eve.create(rec{"setup": testCode, "name": " "}), 422)
-	s.expect("nothing", eve.create(rec{"name": "Eve"}), 401)
-	_, early := eve.ask(rec{"setup": testCode, "name": "Eve"}) // answered too late
-
-	alice := s.owner()
-	if !alice.isSignedIn() {
+	alice, bob := s.owner(), s.person()
+	s.expect("no name", bob.create(rec{"signUp": true, "name": " "}), 422)
+	s.expect("not asking for an account", bob.create(rec{"name": "Bob"}), 401)
+	s.expect("an unknown passkey", bob.signIn(), 422)
+	s.expect("sign up", bob.create(rec{"signUp": true, "name": "Bob"}), 200)
+	if !alice.isSignedIn() || !bob.isSignedIn() {
 		t.Error("not signed in after creating the account")
 	}
-	s.expect("a second first account", eve.call("POST", "/auth/passkeys", eve.device.Create(signed(early.Challenge)), nil), 422)
-	s.expect("the code again", eve.create(rec{"setup": testCode, "name": "Eve"}), 422)
+	if s.sync.scope(alice.Client) == s.sync.scope(bob.Client) {
+		t.Error("they share an account")
+	}
 
 	alice.call("POST", "/auth/logout", nil, nil)
 	if alice.isSignedIn() {
@@ -170,7 +167,16 @@ func TestSetupCodeCreatesOnlyTheFirstAccount(t *testing.T) {
 	if !alice.isSignedIn() {
 		t.Error("not signed in")
 	}
-	s.expect("an unknown passkey", eve.signIn(), 422)
+}
+
+func TestSignUpCanBeClosed(t *testing.T) {
+	s := newPasskeyServer(t)
+	alice, eve := s.owner(), s.person()
+	_, early := eve.ask(rec{"signUp": true, "name": "Eve"})
+	s.app.inviteOnly = true
+	s.expect("begun before", eve.call("POST", "/auth/passkeys", eve.device.Create(signed(early.Challenge)), nil), 422)
+	s.expect("sign up", eve.create(rec{"signUp": true, "name": "Eve"}), 422)
+	s.expect("invited", eve.create(rec{"link": alice.link(true), "name": "Eve"}), 200)
 }
 
 func TestChallengesWorkOnceAndNotForLong(t *testing.T) {
@@ -318,12 +324,12 @@ func TestLoadConfig(t *testing.T) {
 		u + " WORKOUT_PASSKEYS=on":                              true,
 		u + " WORKOUT_PASSKEYS=on " + issuer:                    false,
 		u + " WORKOUT_PASSKEYS=on " + issuer + " " + client:     true,
-		u + " WORKOUT_PASSKEYS=on WORKOUT_SETUP_CODE=short":     false,
+		u + " WORKOUT_PASSKEYS=on WORKOUT_SIGNUP=closed":        false,
 		"WORKOUT_URL=http://w.example.com WORKOUT_PASSKEYS=on":  false,
 		"WORKOUT_URL=http://localhost:8080 WORKOUT_PASSKEYS=on": true,
 	} {
 		t.Run(vars, func(t *testing.T) {
-			for _, name := range []string{"URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "PASSKEYS", "SETUP_CODE"} {
+			for _, name := range []string{"URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "PASSKEYS", "SIGNUP"} {
 				t.Setenv("WORKOUT_"+name, "")
 			}
 			for _, v := range strings.Fields(vars) {
