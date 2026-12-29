@@ -197,3 +197,20 @@ test('ticks are round and enclose the data', () => {
   const flat = S.niceTicks(100, 100);
   assert.ok(flat[0] < 100 && flat.at(-1) > 100);
 });
+
+test('renaming, merging or deleting an exercise carries over to routines and plans', () => {
+  const routines = [
+    { id: 't1', exercises: ['a', 'b', 'c'] },
+    { id: 't2', exercises: ['c'] },
+  ];
+  const sessions = [{ id: 's1', plan: ['b', 'c'] }, { id: 's2' }];
+  assert.deepEqual(S.replaceInPlans(routines, sessions, 'b', 'x'), [
+    { id: 't1', exercises: ['a', 'x', 'c'] },
+    { id: 's1', plan: ['x', 'c'] },
+  ]);
+  assert.deepEqual(S.replaceInPlans(routines, [], 'b', 'a'), [{ id: 't1', exercises: ['a', 'c'] }]);
+  assert.deepEqual(S.replaceInPlans(routines, [], 'c'), [
+    { id: 't1', exercises: ['a', 'b'] },
+    { id: 't2', exercises: [] },
+  ]);
+});

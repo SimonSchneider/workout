@@ -11,7 +11,7 @@
 // A sync client (src/sync.js) needs pending() / markSynced() / merge(), plus
 // saved() to know its work reached storage and markAllDirty() to start over.
 
-function randomId() {
+export function randomId() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
   // randomUUID needs a secure context; fall back for plain-http LAN testing.
   const b = crypto.getRandomValues(new Uint8Array(16));

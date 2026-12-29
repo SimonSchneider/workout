@@ -221,6 +221,23 @@ export function copySets(from, sets, to) {
     }));
 }
 
+/**
+ * Routines and workout plans that have an exercise, with it replaced by
+ * another (when it is renamed or merged) or taken out (without `to`).
+ * Returns the changed records.
+ */
+export function replaceInPlans(routines, sessions, from, to = null) {
+  const replace = (list) => [
+    ...new Set(list.flatMap((id) => (id !== from ? [id] : to ? [to] : []))),
+  ];
+  return [
+    ...routines
+      .filter((t) => t.exercises.includes(from))
+      .map((t) => ({ ...t, exercises: replace(t.exercises) })),
+    ...sessions.filter((s) => s.plan?.includes(from)).map((s) => ({ ...s, plan: replace(s.plan) })),
+  ];
+}
+
 // ---- axes ---------------------------------------------------------------
 
 /** Round tick values that enclose min..max, about `count` of them. */
