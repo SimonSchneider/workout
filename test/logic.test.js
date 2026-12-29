@@ -137,6 +137,28 @@ test('picker lists suggested, then recently used, then unused defaults', () => {
   assert.ok(!out.more.includes('Squat') && !out.more.includes('Dip'));
 });
 
+test('neighbours: two alternating exercises are one step apart', () => {
+  const at = (currentId, lists) => {
+    const { previousId, nextId } = L.neighbours({ done: [], picked: [], suggested: [], currentId, ...lists });
+    return [previousId, nextId];
+  };
+  // Before, between and after the first sets of a suggested workout.
+  const fresh = { suggested: ['squat', 'row', 'bench'] };
+  assert.deepEqual(at('squat', fresh), [null, 'row']);
+  assert.deepEqual(at('row', fresh), ['squat', 'bench']);
+  const both = { done: ['squat', 'row'], suggested: ['bench'] };
+  assert.deepEqual(at('squat', both), [null, 'row']);
+  assert.deepEqual(at('row', both), ['squat', 'bench']);
+  assert.deepEqual(at('bench', both), ['row', null]);
+  // Picked by hand, without a set yet: next to what was done, also after leaving it.
+  const picked = { done: ['squat'], picked: ['row'], suggested: ['bench', 'row'] };
+  assert.deepEqual(at('row', picked), ['squat', 'bench']);
+  assert.deepEqual(at('squat', picked), [null, 'row']);
+  // Not in any list, and alone.
+  assert.deepEqual(at('dip', both), ['row', 'bench']);
+  assert.deepEqual(at('dip', {}), [null, null]);
+});
+
 test('PRs: heavier than every earlier session, never in the first session', () => {
   const h = history([
     { squat: ['40w x5', '60x5', '65x5'] },
@@ -205,13 +227,22 @@ test('routines without exercises and workouts without sets do not count', () => 
   assert.equal(L.dueRoutine([empty, PUSH, PULL], h.sessions, h.sets), PUSH);
 });
 
-test('a plan goes on after the current exercise, then returns to what was skipped', () => {
+test('a plan goes on after the last exercise done, then returns to what was skipped', () => {
   const plan = ['a', 'b', 'c', 'd'];
   assert.deepEqual(L.remainingPlan(plan, []), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(L.remainingPlan(plan, ['a'], 'b'), ['c', 'd']);
-  assert.deepEqual(L.remainingPlan(plan, ['a'], 'c'), ['d', 'b'], 'b was skipped');
-  assert.deepEqual(L.remainingPlan(plan, ['a', 'c'], 'x'), ['d', 'b'], 'an extra exercise');
-  assert.deepEqual(L.remainingPlan(plan, ['a', 'b', 'c', 'd'], 'd'), []);
+  assert.deepEqual(L.remainingPlan(plan, ['a']), ['b', 'c', 'd']);
+  assert.deepEqual(L.remainingPlan(plan, ['a', 'c']), ['d', 'b'], 'b was skipped');
+  assert.deepEqual(L.remainingPlan(plan, ['a', 'c', 'x']), ['d', 'b'], 'an extra exercise');
+  assert.deepEqual(L.remainingPlan(plan, ['a', 'b', 'c', 'd']), []);
+});
+
+test('Previous and Next walk through a plan, past skipped exercises', () => {
+  const at = (done, currentId) =>
+    L.neighbours({ done, picked: [], suggested: L.remainingPlan(['a', 'b', 'c', 'd'], done), currentId });
+  assert.deepEqual(at(['a'], 'b'), { previousId: 'a', nextId: 'c' });
+  assert.deepEqual(at(['a'], 'c'), { previousId: 'b', nextId: 'd' });
+  assert.deepEqual(at(['a', 'c'], 'c'), { previousId: 'a', nextId: 'd' });
+  assert.deepEqual(at(['a', 'c', 'd'], 'd'), { previousId: 'c', nextId: 'b' });
 });
 
 test('swapping keeps the place in the plan and never adds an exercise twice', () => {

@@ -190,6 +190,29 @@ h2 {
   font-weight: 550;
 }
 
+/* Previous and next exercise. Each keeps its side when the other is missing. */
+.switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.switch .btn {
+  padding-inline: 10px;
+  font-size: 18px;
+}
+
+.switch .to-next {
+  grid-column: 2;
+}
+
+.switch-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn.danger {
   border-color: var(--danger);
   background: none;

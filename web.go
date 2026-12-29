@@ -5,5 +5,5 @@ package workout
 
 import "embed"
 
-//go:embed index.html styles.css dashboard.css sw.js manifest.webmanifest icon.svg icon-180.png icon-192.png icon-512.png src
+//go:embed index.html styles.css dashboard.css sw.js manifest.webmanifest icon.svg icon-180.png icon-192.png icon-512.png src startup
 var Web embed.FS

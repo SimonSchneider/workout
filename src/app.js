@@ -15,6 +15,8 @@ const STALE_AFTER = 4 * 60 * 60 * 1000; // an unfinished workout this old is clo
 const REST_KEY = 'workout.restTarget';
 const ACCOUNT_KEY = 'workout.account'; // 'in' or 'out': what the server said last
 const SWITCHED_KEY = 'workout.switched'; // set while reloading for another account
+const SCREEN_KEY = 'workout.screen'; // the home screen as last seen, for index.html to start with
+const SCREEN_CARDS = 10; // more than fit on a phone
 const SYNC_DELAY = 2000; // wait this long after a change before syncing
 
 const root = document.getElementById('app');
@@ -27,6 +29,8 @@ const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('workout') : nu
 const ui = {
   exerciseId: null, // exercise being logged
   draft: null, // the set about to be logged
+  parked: new Map(), // drafts of exercises switched away from, by draft key
+  picked: [], // { sessionId, id }: exercises chosen in the picker, in that order
   pickerPushed: false, // picker was opened from the workout screen (so "back" returns there)
   swap: null, // exercise of the plan that the one picked next replaces
   tick: null, // per-second updater of the current view
@@ -139,16 +143,26 @@ function closeStaleSessions() {
   });
 }
 
+/** Show another exercise. What was dialled in for the current one is kept for when it is back. */
+function switchExercise(id) {
+  if (ui.draft) ui.parked.set(ui.draft.key, ui.draft);
+  ui.exerciseId = id;
+  ui.draft = null;
+}
+
 function chooseExercise(name) {
   const id = L.exerciseId(name);
   if (!store.get(id)) store.put('exercise', { id, name: L.cleanName(name) });
   const session = activeSession();
   if (ui.swap && session?.plan) {
     store.put('session', { id: session.id, plan: L.swapInPlan(session.plan, ui.swap, id) });
+    ui.picked = ui.picked.filter((p) => p.id !== ui.swap);
   }
   ui.swap = null;
-  ui.exerciseId = id;
-  ui.draft = null;
+  if (!ui.picked.some((p) => p.id === id && p.sessionId === session?.id)) {
+    ui.picked.push({ sessionId: session?.id, id });
+  }
+  switchExercise(id);
   if (ui.pickerPushed) back();
   else go('#/workout', true);
 }
@@ -507,7 +521,7 @@ function confirmSheet(question, label, action) {
 
 // ---- views ------------------------------------------------------------
 
-function homeView(active) {
+function homeView(active, limit = Infinity) {
   const allSets = sets();
   const past = sessions()
     .filter((s) => s.endedAt)
@@ -557,7 +571,7 @@ function homeView(active) {
       ? h('button', { class: 'btn ghost discard', onclick: () => discardWorkout(active) }, 'Discard workout')
       : routines.starts(),
     past.length
-      ? [h('h2', {}, 'History'), past.map(card)]
+      ? [h('h2', {}, 'History'), past.slice(0, limit).map(card)]
       : h('p', { class: 'empty' }, 'Your workouts will show up here.'),
     h(
       'footer',
@@ -592,6 +606,10 @@ function workoutView(session) {
   // The draft survives re-renders, and resets when a set is logged or removed.
   const key = `${session.id}|${exId}|${done.length}`;
   if (ui.draft?.key !== key) {
+    ui.draft = ui.parked.get(key) ?? null;
+    ui.parked.delete(key);
+  }
+  if (!ui.draft) {
     const s = L.suggestSet({ sessions: sessions(), sets: allSets, sessionId: session.id, exerciseId: exId });
     ui.draft = { key, weight: s.weight, reps: s.reps, warmup: s.warmup, manual: false, ctx: s };
   }
@@ -670,20 +688,30 @@ function workoutView(session) {
 
   // -- what else happened / happens in this workout
   const others = L.summarize(allSets, session.id).filter((g) => g.exerciseId !== exId);
-  const nextId = session.plan
-    ? L.remainingPlan(session.plan, L.exerciseOrder(allSets, session.id), exId)[0]
-    : suggestions(session.id).suggested.find((id) => id !== exId);
+  const { previousId, nextId } = L.neighbours({
+    done: L.exerciseOrder(allSets, session.id),
+    picked: ui.picked.filter((p) => p.sessionId === session.id && store.get(p.id)).map((p) => p.id),
+    suggested: suggestions(session.id).suggested,
+    currentId: exId,
+  });
   const openPicker = (swap = null) => {
     ui.pickerPushed = true;
     ui.swap = swap;
     go('#/pick');
   };
   const switchTo = (id) => {
-    ui.exerciseId = id;
-    ui.draft = null;
+    switchExercise(id);
     render();
     scrollTo(0, 0);
   };
+  const switchButton = (id, label, side) =>
+    id &&
+    h(
+      'button',
+      { class: `btn ${side}`, onclick: () => switchTo(id) },
+      h('small', {}, label),
+      h('span', { class: 'switch-name' }, nameOf(id)),
+    );
 
   return h(
     'main',
@@ -732,12 +760,12 @@ function workoutView(session) {
     reps.el,
     warm.el,
     h('button', { class: 'btn primary huge log', onclick: () => logSet(session) }, logLabel),
-    nextId
+    previousId || nextId
       ? h(
-          'button',
-          { class: 'btn', onclick: () => switchTo(nextId) },
-          h('small', {}, 'Next'),
-          nameOf(nextId),
+          'div',
+          { class: 'switch' },
+          switchButton(previousId, '‹ Previous', 'to-previous'),
+          switchButton(nextId, 'Next ›', 'to-next'),
         )
       : null,
     h('button', { class: 'btn ghost', onclick: () => openPicker() }, nextId ? 'Other exercise' : 'Next exercise'),
@@ -936,6 +964,17 @@ function render() {
   rendered(name, active);
 }
 
+/** Keep the home screen for index.html to show while the app loads next time. */
+function saveScreen() {
+  if (wide.matches) return;
+  const html = [homeView(activeSession(), SCREEN_CARDS), dashboard.tabs('')].map((el) => el.outerHTML).join('');
+  try {
+    localStorage.setItem(SCREEN_KEY, JSON.stringify({ db: accounts.db, html }));
+  } catch {
+    /* no room or blocked: the next start is just less quick */
+  }
+}
+
 function rendered(name, active) {
   scheduleRestAlert(active);
   ui.keepAwake = name === 'workout' || name === 'pick';
@@ -1033,11 +1072,14 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     syncWakeLock(ui.keepAwake);
     tick();
+    if (document.visibilityState === 'hidden') saveScreen();
     if (document.visibilityState === 'visible' && sync.account === 'in') syncNow();
   });
   window.addEventListener('online', () => sync.account === 'in' && syncNow());
   setInterval(tick, 500);
+  root.inert = false; // index.html may have put the last screen there
   render();
+  setTimeout(saveScreen, 1000); // in case the app is killed without being hidden first
   if (sessionStorage.getItem(SWITCHED_KEY)) {
     sessionStorage.removeItem(SWITCHED_KEY);
     toast('Switched account. The other account’s workouts stay on this device.');

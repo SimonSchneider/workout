@@ -177,15 +177,12 @@ export function suggestFromHistory(sessions, sets, sessionId) {
 }
 
 /**
- * What is left of a plan, in the order to offer it: onwards from the current
- * exercise (or else the last one done), then whatever was skipped before it.
+ * What is left of a plan, in the order to offer it: onwards from the last
+ * exercise done, then whatever was skipped before it.
  */
-export function remainingPlan(plan, done, currentId = null) {
-  const anchor = plan.includes(currentId) ? currentId : done.findLast((id) => plan.includes(id));
-  const from = plan.indexOf(anchor) + 1;
-  return [...plan.slice(from), ...plan.slice(0, from)].filter(
-    (id) => id !== currentId && !done.includes(id),
-  );
+export function remainingPlan(plan, done) {
+  const from = plan.indexOf(done.findLast((id) => plan.includes(id))) + 1;
+  return [...plan.slice(from), ...plan.slice(0, from)].filter((id) => !done.includes(id));
 }
 
 /** A plan with one exercise replaced. One that is in it already is not added twice. */
@@ -238,6 +235,21 @@ export function defaultRoutineName(routines) {
     const name = `Workout ${i < 26 ? String.fromCharCode(65 + i) : i + 1}`;
     if (!taken.has(name)) return name;
   }
+}
+
+/**
+ * The exercises before and after the current one in a workout: those done, in
+ * the order they were started, then those picked by hand, then the suggested
+ * ones. Looking at an exercise does not move it, so going back and forth
+ * between two of them (squats, rows, squats, ...) is one step each way.
+ */
+export function neighbours({ done, picked, suggested, currentId }) {
+  const started = new Set([...done, ...picked]);
+  const upcoming = suggested.filter((id) => !started.has(id));
+  if (!upcoming.includes(currentId)) started.add(currentId);
+  const order = [...started, ...upcoming];
+  const at = order.indexOf(currentId);
+  return { previousId: order[at - 1] ?? null, nextId: order[at + 1] ?? null };
 }
 
 /** Everything the exercise picker shows, most likely first. */

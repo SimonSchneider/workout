@@ -19,6 +19,7 @@ Everything else is inferred:
 - **Next set**: prefilled from the same set last time. If you add weight, the following sets repeat the new weight.
 - **Warm-up or working set**: guessed from the weight (clearly below last time's working weight, and before the first working set). One tap on *Warm-up* overrides it.
 - **Next exercise**: the app figures out which workout is due (A/B/A/B → the one you didn't do last) and offers the next exercise as one button.
+- **Alternating exercises** (squats with rows in between): *Previous* and *Next* below *Log set* switch between neighbouring exercises. Each keeps its own sets, and the weight and reps you had dialled in.
 - **Your own plan**, if you want one: see *Routines* below.
 - **Rest timer**: starts on its own when a set is logged, and beeps/vibrates at the target (adjust with − / + on the timer).
 - **PR** badge when a working set is heavier than anything in earlier workouts.
@@ -69,6 +70,9 @@ When the app is served by the Go server, the home screen also shows
 *Sign in to sync*. Once signed in, changes are sent a moment after you make
 them and fetched whenever the app is opened. Without a connection the app
 works as usual and catches up later.
+
+On a phone the home screen appears at once when the app is opened: it is kept
+as it was last seen, and shown until the app has loaded.
 
 ## Running it
 
