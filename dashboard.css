@@ -21,7 +21,6 @@
 }
 
 .dash {
-  padding-bottom: var(--tabs);
   font-size: 16px;
   line-height: 1.4;
 }
@@ -216,10 +215,25 @@
 
 /* ---- phone navigation ---- */
 
-.tabs {
+/* With tabs, the page scrolls inside a frame and the document never does. If
+   the document scrolled, Safari's toolbar would come and go with the length of
+   the page and take the tabs with it. */
+:is(#app, .dash):has(> .tabs) {
   position: fixed;
-  inset: auto 0 0;
-  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+:has(> .tabs) > main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.tabs {
+  flex: none;
   display: flex;
   height: var(--tabs);
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -249,8 +263,17 @@
   outline-offset: -4px;
 }
 
+/* As wide as the frame, so that it scrolls from anywhere. */
 .view.home {
-  padding-bottom: calc(var(--tabs) + 20px);
+  max-width: none;
+  margin: 0;
+  padding-right: max(var(--side-right), (100% - 488px) / 2);
+  padding-bottom: 20px;
+  padding-left: max(var(--side-left), (100% - 488px) / 2);
+}
+
+.view.home > * {
+  flex-shrink: 0;
 }
 
 body:has(.tabs) .toast {
