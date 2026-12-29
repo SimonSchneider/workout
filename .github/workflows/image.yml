@@ -3,7 +3,8 @@
 #   ghcr.io/<owner>/<repo>:latest   and   :<commit sha>
 #
 # Only main is published, and only when the tests pass. Pull requests just
-# run the tests.
+# run the tests. The version for Cloudflare is checked here too, but Cloudflare
+# itself builds and deploys it.
 #
 # It uses no actions from the marketplace, only git, node, go and docker as
 # they come on the runner, so there are no action versions to keep up to date.
@@ -37,6 +38,21 @@ jobs:
       # Go downloads the version go.mod asks for if the runner's is older.
       - name: Go tests
         run: go test ./...
+
+  cloudflare:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+
+      - name: Build the Worker, and run it with Cloudflare's runtime
+        working-directory: cloudflare
+        run: npm ci && npm run build && npm run check
 
   image:
     needs: test # skipped when a test fails

@@ -1,0 +1,14 @@
+{
+  "name": "workout-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "mkdir -p build && cp \"$(go env GOROOT)/lib/wasm/wasm_exec.js\" build/ && GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o build/workout.wasm ../cmd/workout",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node check.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

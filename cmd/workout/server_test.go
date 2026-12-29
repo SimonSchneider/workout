@@ -116,7 +116,7 @@ func newEnvWith(t *testing.T, provider *fakeProvider) *harness {
 		issuer:       provider.URL,
 		clientID:     "app",
 		clientSecret: "secret",
-	}, db, instance, workout.Web)
+	}, db, instance).handler(workout.Web)
 	return &harness{t, server.URL, provider, dbPath}
 }
 
