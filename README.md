@@ -89,7 +89,7 @@ It is configured with environment variables:
 | `WORKOUT_OIDC_CLIENT_ID` | Client id registered there (required without passkeys) |
 | `WORKOUT_OIDC_CLIENT_SECRET` | Client secret; leave empty for a public client (PKCE only) |
 | `WORKOUT_PASSKEYS` | `on` to let people sign in with [passkeys](#passkeys), default `off` |
-| `WORKOUT_SETUP_CODE` | A secret of 16 characters or more, for creating the first account with a passkey |
+| `WORKOUT_SIGNUP` | Who can create an account with a passkey: `open` for anyone who finds the address (default), or `invite` |
 | `WORKOUT_ADDR` | Listen address, default `:8080` |
 | `WORKOUT_DB` | Database file, default `workout.db` |
 
@@ -103,12 +103,11 @@ limit who may use the client at the provider.
 ### Passkeys
 
 With `WORKOUT_PASSKEYS=on` people sign in with their face, finger or screen
-lock, and no provider is needed. Make up a setup code (`openssl rand -hex 16`),
-set it as `WORKOUT_SETUP_CODE`, and use it in the app under *Sign in to sync*
-to create the first account. After that the code does nothing.
+lock, and no provider is needed. Anyone who finds the address can create an
+account, in the app under *Sign in to sync*. Everyone's workouts stay separate.
 
 - **Another device** often has the passkey already, as Apple, Google and password managers copy them. If not, make a link under *Account*, *Sign in on another device*.
-- **Other people** need an invitation, which only the first account can make, also under *Account*. Everyone's workouts stay separate.
+- **To keep strangers out**, create your own account first and then set `WORKOUT_SIGNUP=invite`. New accounts then need an invitation, which only the first account can make, also under *Account*. Accounts that exist keep working.
 - **Lost every passkey?** `workout recover NAME` prints a link that lets whoever opens it into that account and add a new one.
 - **Keep the address.** Passkeys belong to the host name in `WORKOUT_URL` and stop working if it changes. It needs HTTPS, and an IP address doesn't work.
 - **With a provider as well**, people who sign in through it can add a passkey to the same account. It keeps working if you block them at the provider.
@@ -200,9 +199,8 @@ No terminal is needed:
    | Path, under *Advanced settings* | `/cloudflare` |
 
    Leave preview builds off, and press *Deploy*.
-3. In the Worker's settings, under *Variables and Secrets*, add a secret called `WORKOUT_SETUP_CODE`: at least 16 characters that nobody can guess.
-4. Open the address, choose *Sign in to sync*, and create your account with the code.
-5. On an iPhone, add it to the home screen from Safari's share menu. The installed app keeps its own data, so sign in once more there.
+3. Open the address, choose *Sign in to sync*, and create your account.
+4. On an iPhone, add it to the home screen from Safari's share menu. The installed app keeps its own data, so sign in once more there.
 
 From then on Cloudflare builds and deploys every change to `main`. It does not
 wait for the tests on GitHub.
@@ -215,11 +213,11 @@ npm ci
 npm run build
 npx wrangler login
 npx wrangler deploy
-npx wrangler secret put WORKOUT_SETUP_CODE
 ```
 
 - **Bringing your workouts along:** in the old app choose *Export backup*, and in the new one, once signed in, *Import backup*. Do this once per person.
 - **Settings** are the variables above, except `WORKOUT_ADDR` and `WORKOUT_DB`. Change them in the dashboard; they stay when a new version is deployed. Passkeys are on by default, unless you set up a provider.
+- **Anyone can create an account**, and what they store counts towards your Cloudflare plan. On the free plan, syncing stops for everybody until the next day if the daily limit is used up; the app itself keeps working. See [passkeys](#passkeys) for how to close it.
 - **Your own domain:** set it up before anyone opens the app, or set `WORKOUT_URL` to it before anyone creates a passkey. Otherwise the first address that is opened is the one that's kept.
 - **Moving an address that is already in use** to Cloudflare: with the same provider as before, devices fill the new database by themselves. With passkeys you get a new account, so export first on every device and import after signing in.
 - **Lost every passkey?** Set `WORKOUT_RECOVER` to the person's name and open the app. The link is then in the Worker's logs. Remove the setting afterwards, as it makes a new link every time the server starts.
