@@ -29,6 +29,15 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* On the home screen of an iPhone the app is too short by the height of the
+   status bar, unless the document is as tall as the screen. Without this, the
+   tabs sit too high on short pages (https://bugs.webkit.org/show_bug.cgi?id=313800). */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+  }
+}
+
 body {
   margin: 0;
   overscroll-behavior-y: none;
