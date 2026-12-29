@@ -5,8 +5,10 @@ stores everything on the device, and has no runtime dependencies and no build
 step: plain HTML, CSS and JavaScript modules.
 
 An optional Go server keeps several devices in step. It is one binary with
-the web app compiled in, a SQLite file for storage, and sign-in through any
-OpenID Connect provider. Its only dependency is the SQLite driver.
+the web app compiled in, a SQLite file for storage, and sign-in with passkeys
+or through any OpenID Connect provider. Its only dependency is the SQLite
+driver. If you have no server, [it runs on Cloudflare](#running-it-on-cloudflare)
+too, database included.
 
 ## Using it
 
@@ -97,9 +99,11 @@ It is configured with environment variables:
 | Variable | Meaning |
 | --- | --- |
 | `WORKOUT_URL` | Public address, e.g. `https://workout.example.com` (required) |
-| `WORKOUT_OIDC_ISSUER` | Issuer URL of your OpenID Connect provider (required) |
-| `WORKOUT_OIDC_CLIENT_ID` | Client id registered there (required) |
+| `WORKOUT_OIDC_ISSUER` | Issuer URL of your OpenID Connect provider (required without passkeys) |
+| `WORKOUT_OIDC_CLIENT_ID` | Client id registered there (required without passkeys) |
 | `WORKOUT_OIDC_CLIENT_SECRET` | Client secret; leave empty for a public client (PKCE only) |
+| `WORKOUT_PASSKEYS` | `on` to let people sign in with [passkeys](#passkeys), default `off` |
+| `WORKOUT_SIGNUP` | Who can create an account with a passkey: `open` for anyone who finds the address (default), or `invite` |
 | `WORKOUT_ADDR` | Listen address, default `:8080` |
 | `WORKOUT_DB` | Database file, default `workout.db` |
 
@@ -109,6 +113,18 @@ reverse proxy that provides HTTPS.
 
 Everyone the provider lets through gets their own, separate account, so
 limit who may use the client at the provider.
+
+### Passkeys
+
+With `WORKOUT_PASSKEYS=on` people sign in with their face, finger or screen
+lock, and no provider is needed. Anyone who finds the address can create an
+account, in the app under *Sign in to sync*. Everyone's workouts stay separate.
+
+- **Another device** often has the passkey already, as Apple, Google and password managers copy them. If not, make a link under *Account*, *Sign in on another device*.
+- **To keep strangers out**, create your own account first and then set `WORKOUT_SIGNUP=invite`. New accounts then need an invitation, which only the first account can make, also under *Account*. Accounts that exist keep working.
+- **Lost every passkey?** `workout recover NAME` prints a link that lets whoever opens it into that account and add a new one.
+- **Keep the address.** Passkeys belong to the host name in `WORKOUT_URL` and stop working if it changes. It needs HTTPS, and an IP address doesn't work.
+- **With a provider as well**, people who sign in through it can add a passkey to the same account. It keeps working if you block them at the provider.
 
 ### Backup and restore
 
@@ -178,9 +194,55 @@ docker run --rm -v workout-data:/data -v "$PWD":/backup:ro busybox sh -c '
 docker start workout
 ```
 
-### Without a real provider
+## Running it on Cloudflare
 
-To try it locally without a real provider, `tools/fake-oidc.js` signs
+The same server also runs on [Cloudflare Workers](https://workers.cloudflare.com),
+compiled to WebAssembly, with its database in a Durable Object. One person's or
+a family's use should fit in the free plan.
+
+No terminal is needed:
+
+1. In Cloudflare, open [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages). The address will be `https://workout.<your subdomain>.workers.dev`. To change the subdomain, do it now: passkeys stop working if the address changes.
+2. Choose *Create application*, then GitHub, and pick this repository (or your fork). Set:
+
+   | | |
+   | --- | --- |
+   | Project name | `workout` |
+   | Build command | `npm run build` |
+   | Deploy command | `npx wrangler deploy` |
+   | Path, under *Advanced settings* | `/cloudflare` |
+
+   Leave preview builds off, and press *Deploy*.
+3. Open the address, choose *Sign in to sync*, and create your account.
+4. On an iPhone, add it to the home screen from Safari's share menu. The installed app keeps its own data, so sign in once more there.
+
+From then on Cloudflare builds and deploys every change to `main`. It does not
+wait for the tests on GitHub.
+
+With a terminal, Go and Node 22 or newer, this does the same:
+
+```sh
+cd cloudflare
+npm ci
+npm run build
+npx wrangler login
+npx wrangler deploy
+```
+
+- **Bringing your workouts along:** in the old app choose *Export backup*, and in the new one, once signed in, *Import backup*. Do this once per person.
+- **Settings** are the variables above, except `WORKOUT_ADDR` and `WORKOUT_DB`. Change them in the dashboard; they stay when a new version is deployed. Passkeys are on by default, unless you set up a provider.
+- **Anyone can create an account**, and what they store counts towards your Cloudflare plan. On the free plan, syncing stops for everybody until the next day if the daily limit is used up; the app itself keeps working. See [passkeys](#passkeys) for how to close it.
+- **Your own domain:** set it up before anyone opens the app, or set `WORKOUT_URL` to it before anyone creates a passkey. Otherwise the first address that is opened is the one that's kept.
+- **Moving an address that is already in use** to Cloudflare: with the same provider as before, devices fill the new database by themselves. With passkeys you get a new account, so export first on every device and import after signing in.
+- **Lost every passkey?** Set `WORKOUT_RECOVER` to the person's name and open the app. The link is then in the Worker's logs. Remove the setting afterwards, as it makes a new link every time the server starts.
+- **Backups:** Cloudflare can take the database back to any moment in the last 30 days, but there is no `backup` command. *Export backup* in the app gives you a copy to keep.
+
+`npm run check` in `cloudflare/` runs the built Worker locally and tries
+signing in and syncing. `npm run dev` leaves it running to try by hand.
+
+## Trying it without a real provider
+
+To try sign-in locally, `tools/fake-oidc.js` signs
 everyone in as one made-up user:
 
 ```sh
@@ -209,7 +271,10 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | `src/dom.js` | Ten-line element helper used instead of a framework |
 | `sw.js`, `manifest.webmanifest` | Offline cache and installability |
 | `web.go` | Embeds the files above into the Go binary |
-| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite, backup |
+| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite, backup. Files ending in `_js.go` are for Cloudflare, `native.go` and `main.go` for everywhere else |
+| `cmd/workout/auth.html`, `auth.js` | The sign-in and account pages |
+| `internal/passkey/` | Checks what browsers answer about passkeys |
+| `cloudflare/` | Runs the server in a Durable Object, and checks that it works |
 | `tools/serve.js`, `tools/fake-oidc.js` | Development only: static server, stand-in sign-in provider |
 
 ## Data model and sync
