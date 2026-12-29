@@ -98,6 +98,8 @@ async function attempt(button, run) {
   try {
     await run();
   } catch (err) {
+    // Such as after removing the passkey that this device signed in with.
+    if (err.status === 401) return location.replace('/auth/login');
     button.after(h('p', { class: 'error', role: 'alert' }, explain(err)));
   } finally {
     button.disabled = false;
