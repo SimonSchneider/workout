@@ -19,6 +19,7 @@ Everything else is inferred:
 - **Next set**: prefilled from the same set last time. If you add weight, the following sets repeat the new weight.
 - **Warm-up or working set**: guessed from the weight (clearly below last time's working weight, and before the first working set). One tap on *Warm-up* overrides it.
 - **Next exercise**: the app works out which routine is due (A/B/A/B → the one you didn't do last) and offers the next exercise as one button.
+- **Alternating exercises** (squats with rows in between): *Previous* and *Next* below *Log set* switch between neighbouring exercises. Each keeps its own sets, and the weight and reps you had dialled in.
 - **Rest timer**: starts on its own when a set is logged, and beeps/vibrates at the target (adjust with − / + on the timer).
 - **PR** badge when a working set is heavier than anything in earlier workouts.
 - Started one by mistake? **Discard workout** under *Resume workout* throws it away. It asks first if sets are logged, and can be undone for ten seconds.

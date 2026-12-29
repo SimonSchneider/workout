@@ -28,6 +28,8 @@ const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('workout') : nu
 const ui = {
   exerciseId: null, // exercise being logged
   draft: null, // the set about to be logged
+  parked: new Map(), // drafts of exercises switched away from, by draft key
+  picked: [], // { sessionId, id }: exercises chosen in the picker, in that order
   pickerPushed: false, // picker was opened from the workout screen (so "back" returns there)
   tick: null, // per-second updater of the current view
   keepAwake: false, // a workout is on screen
@@ -125,11 +127,19 @@ function closeStaleSessions() {
   });
 }
 
+/** Show another exercise. What was dialled in for the current one is kept for when it is back. */
+function switchExercise(id) {
+  if (ui.draft) ui.parked.set(ui.draft.key, ui.draft);
+  ui.exerciseId = id;
+  ui.draft = null;
+}
+
 function chooseExercise(name) {
   const id = L.exerciseId(name);
   if (!store.get(id)) store.put('exercise', { id, name: L.cleanName(name) });
-  ui.exerciseId = id;
-  ui.draft = null;
+  const sessionId = activeSession()?.id;
+  if (!ui.picked.some((p) => p.id === id && p.sessionId === sessionId)) ui.picked.push({ sessionId, id });
+  switchExercise(id);
   if (ui.pickerPushed) back();
   else go('#/workout', true);
 }
@@ -572,6 +582,10 @@ function workoutView(session) {
   // The draft survives re-renders, and resets when a set is logged or removed.
   const key = `${session.id}|${exId}|${done.length}`;
   if (ui.draft?.key !== key) {
+    ui.draft = ui.parked.get(key) ?? null;
+    ui.parked.delete(key);
+  }
+  if (!ui.draft) {
     const s = L.suggestSet({ sessions: sessions(), sets: allSets, sessionId: session.id, exerciseId: exId });
     ui.draft = { key, weight: s.weight, reps: s.reps, warmup: s.warmup, manual: false, ctx: s };
   }
@@ -650,17 +664,29 @@ function workoutView(session) {
 
   // -- what else happened / happens in this workout
   const others = L.summarize(allSets, session.id).filter((g) => g.exerciseId !== exId);
-  const nextId = suggestions(session.id).suggested.find((id) => id !== exId);
+  const { previousId, nextId } = L.neighbours({
+    done: L.exerciseOrder(allSets, session.id),
+    picked: ui.picked.filter((p) => p.sessionId === session.id && store.get(p.id)).map((p) => p.id),
+    suggested: suggestions(session.id).suggested,
+    currentId: exId,
+  });
   const openPicker = () => {
     ui.pickerPushed = true;
     go('#/pick');
   };
   const switchTo = (id) => {
-    ui.exerciseId = id;
-    ui.draft = null;
+    switchExercise(id);
     render();
     scrollTo(0, 0);
   };
+  const switchButton = (id, label, side) =>
+    id &&
+    h(
+      'button',
+      { class: `btn ${side}`, onclick: () => switchTo(id) },
+      h('small', {}, label),
+      h('span', { class: 'switch-name' }, nameOf(id)),
+    );
 
   return h(
     'main',
@@ -702,12 +728,12 @@ function workoutView(session) {
     reps.el,
     warm.el,
     h('button', { class: 'btn primary huge log', onclick: () => logSet(session) }, logLabel),
-    nextId
+    previousId || nextId
       ? h(
-          'button',
-          { class: 'btn', onclick: () => switchTo(nextId) },
-          h('small', {}, 'Next'),
-          nameOf(nextId),
+          'div',
+          { class: 'switch' },
+          switchButton(previousId, '‹ Previous', 'to-previous'),
+          switchButton(nextId, 'Next ›', 'to-next'),
         )
       : null,
     h('button', { class: 'btn ghost', onclick: openPicker }, nextId ? 'Other exercise' : 'Next exercise'),

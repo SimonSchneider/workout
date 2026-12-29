@@ -172,6 +172,21 @@ export function suggestRoutine(sessions, sets, sessionId) {
   return template.filter((id) => !done.includes(id));
 }
 
+/**
+ * The exercises before and after the current one in a workout: those done, in
+ * the order they were started, then those picked by hand, then the suggested
+ * ones. Looking at an exercise does not move it, so going back and forth
+ * between two of them (squats, rows, squats, ...) is one step each way.
+ */
+export function neighbours({ done, picked, suggested, currentId }) {
+  const started = new Set([...done, ...picked]);
+  const upcoming = suggested.filter((id) => !started.has(id));
+  if (!upcoming.includes(currentId)) started.add(currentId);
+  const order = [...started, ...upcoming];
+  const at = order.indexOf(currentId);
+  return { previousId: order[at - 1] ?? null, nextId: order[at + 1] ?? null };
+}
+
 /** Everything the exercise picker shows, most likely first. */
 export function suggestExercises({ sessions, sets, exercises, sessionId }) {
   const known = new Map(exercises.map((e) => [e.id, e]));

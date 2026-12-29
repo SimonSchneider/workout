@@ -137,6 +137,28 @@ test('picker lists suggested, then recently used, then unused defaults', () => {
   assert.ok(!out.more.includes('Squat') && !out.more.includes('Dip'));
 });
 
+test('neighbours: two alternating exercises are one step apart', () => {
+  const at = (currentId, lists) => {
+    const { previousId, nextId } = L.neighbours({ done: [], picked: [], suggested: [], currentId, ...lists });
+    return [previousId, nextId];
+  };
+  // Before, between and after the first sets of a suggested workout.
+  const fresh = { suggested: ['squat', 'row', 'bench'] };
+  assert.deepEqual(at('squat', fresh), [null, 'row']);
+  assert.deepEqual(at('row', fresh), ['squat', 'bench']);
+  const both = { done: ['squat', 'row'], suggested: ['bench'] };
+  assert.deepEqual(at('squat', both), [null, 'row']);
+  assert.deepEqual(at('row', both), ['squat', 'bench']);
+  assert.deepEqual(at('bench', both), ['row', null]);
+  // Picked by hand, without a set yet: next to what was done, also after leaving it.
+  const picked = { done: ['squat'], picked: ['row'], suggested: ['bench', 'row'] };
+  assert.deepEqual(at('row', picked), ['squat', 'bench']);
+  assert.deepEqual(at('squat', picked), [null, 'row']);
+  // Not in any list, and alone.
+  assert.deepEqual(at('dip', both), ['row', 'bench']);
+  assert.deepEqual(at('dip', {}), [null, null]);
+});
+
 test('PRs: heavier than every earlier session, never in the first session', () => {
   const h = history([
     { squat: ['40w x5', '60x5', '65x5'] },
