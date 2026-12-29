@@ -927,11 +927,14 @@ function sessionView(session) {
 const scrolls = new Map(); // depth -> scroll position when it was left
 let depth = history.state?.depth ?? 0;
 
+/** What scrolls: the page above the tabs, or the document in other views. */
+const scroller = () => root.querySelector(':has(> .tabs) > main') ?? document.scrollingElement;
+
 function go(hash, replace = false) {
-  if (!replace) scrolls.set(depth++, scrollY);
+  if (!replace) scrolls.set(depth++, scroller().scrollTop);
   history[replace ? 'replaceState' : 'pushState']({ depth }, '', hash);
   render();
-  scrollTo(0, 0);
+  scroller().scrollTop = 0;
 }
 
 function back(fallback = '#/') {
@@ -940,10 +943,10 @@ function back(fallback = '#/') {
 }
 
 function popped() {
-  scrolls.set(depth, scrollY);
+  scrolls.set(depth, scroller().scrollTop);
   depth = history.state?.depth ?? 0;
   render();
-  scrollTo(0, scrolls.get(depth) ?? 0);
+  scroller().scrollTop = scrolls.get(depth) ?? 0;
 }
 
 function render() {
@@ -962,9 +965,11 @@ function render() {
   if (!view && name === 'routines') return go('#/routines', true);
   if (!view && (name === 'workout' || name === 'pick')) return; // the view redirected
 
+  const top = scroller().scrollTop;
   if (wide.matches || (name && !view)) dashboard.show(root, name, arg, { live: view, active });
   else if (view) root.replaceChildren(view);
   else root.replaceChildren(homeView(active), dashboard.tabs(''));
+  scroller().scrollTop = top; // the same page again, unless go() or popped() moves it
   rendered(name, active);
 }
 

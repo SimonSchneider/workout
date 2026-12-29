@@ -2,7 +2,7 @@
 // Each request also refreshes its cache entry in the background, so a new
 // version shows up the next time the app is opened while online.
 
-const CACHE = 'workout-v4';
+const CACHE = 'workout-v5';
 const SHELL = [
   './',
   'index.html',
