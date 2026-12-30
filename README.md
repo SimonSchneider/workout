@@ -151,6 +151,24 @@ A restored server counts as a new one, so each device sends it all of its
 records at the next sync. Workouts logged after the backup come back that way,
 as long as a device still has them.
 
+That is a copy of the whole server, for whoever runs it.
+
+### Automatic backups of your own workouts
+
+Anyone with an account can have a program download their workouts, wherever
+the server runs. Under *Account*, *Automatic backups*, create a token. Then:
+
+```sh
+curl --fail -H "Authorization: Bearer $TOKEN" https://workout.example.com/api/backup -o workout.json
+```
+
+The file is the same as from *Export backup*: every record of that account as
+JSON. *Import backup* reads it, on any server and in any account. The newest
+version of each record wins, so importing does not undo later changes.
+
+A token can only do this. It works until it is removed, also under *Account*.
+The file has no passkeys, and nothing of other accounts.
+
 ### Docker
 
 ```sh
@@ -235,7 +253,7 @@ npx wrangler deploy
 - **Your own domain:** set it up before anyone opens the app, or set `WORKOUT_URL` to it before anyone creates a passkey. Otherwise the first address that is opened is the one that's kept.
 - **Moving an address that is already in use** to Cloudflare: with the same provider as before, devices fill the new database by themselves. With passkeys you get a new account, so export first on every device and import after signing in.
 - **Lost every passkey?** Set `WORKOUT_RECOVER` to the person's name and open the app. The link is then in the Worker's logs. Remove the setting afterwards, as it makes a new link every time the server starts.
-- **Backups:** Cloudflare can take the database back to any moment in the last 30 days, but there is no `backup` command. *Export backup* in the app gives you a copy to keep.
+- **Backups:** Cloudflare can take the database back to any moment in the last 30 days, but there is no `backup` command. [Automatic backups](#automatic-backups-of-your-own-workouts) work here too, for each account.
 
 `npm run check` in `cloudflare/` runs the built Worker locally and tries
 signing in and syncing. `npm run dev` leaves it running to try by hand.
@@ -271,7 +289,7 @@ WORKOUT_ADDR=:8081 WORKOUT_URL=http://localhost:8081 \
 | `src/dom.js` | Ten-line element helper used instead of a framework |
 | `sw.js`, `manifest.webmanifest` | Offline cache and installability |
 | `web.go` | Embeds the files above into the Go binary |
-| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, SQLite, backup. Files ending in `_js.go` are for Cloudflare, `native.go` and `main.go` for everywhere else |
+| `cmd/workout/` | The server: static files, sign-in, `POST /api/sync`, `GET /api/backup`, SQLite, backup. Files ending in `_js.go` are for Cloudflare, `native.go` and `main.go` for everywhere else |
 | `cmd/workout/auth.html`, `auth.js` | The sign-in and account pages |
 | `internal/passkey/` | Checks what browsers answer about passkeys |
 | `cloudflare/` | Runs the server in a Durable Object, and checks that it works |

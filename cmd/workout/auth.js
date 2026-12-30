@@ -202,6 +202,28 @@ async function accountPage() {
     await call('DELETE', `passkeys/${encodeURIComponent(p.id)}`);
     await accountPage();
   };
+  const tokenSpot = h('div', {});
+  const removeToken = (t) => async () => {
+    if (!confirm('Remove this backup token? Whatever uses it can’t download your workouts anymore. Backups it already made stay.')) return;
+    await call('DELETE', `backup-tokens/${encodeURIComponent(t.id)}`);
+    await accountPage();
+  };
+  const makeToken = async () => {
+    const { token, address } = await call('POST', 'backup-tokens');
+    const field = (label, value) =>
+      h('label', {}, label, h('input', { readonly: true, value, onfocus: (e) => e.target.select() }));
+    const copy = action('Copy token', '', async () => {
+      await navigator.clipboard.writeText(token);
+      copy.textContent = 'Copied';
+    });
+    make.remove();
+    tokenSpot.replaceChildren(
+      h('div', { class: 'card link-card' },
+        h('p', {}, 'Copy the token now, as it’s only shown once. Whoever has it can download your workouts, but not change anything.'),
+        field('Token', token), copy, field('Address', address)),
+    );
+  };
+  const make = action('Create a backup token', '', makeToken);
   const add = async () => {
     await createPasskey({});
     await accountPage();
@@ -224,6 +246,18 @@ async function accountPage() {
       account.canInvite && action('Invite someone', '', makeLink(true)),
       linkSpot,
     ],
+    h('h2', {}, 'Automatic backups'),
+    h('p', {}, 'With a backup token, a program such as your home server can download all your workouts. “Import backup” in the app reads the file.'),
+    account.backupTokens.map((t) =>
+      h('div', { class: 'card' },
+        h('div', { class: 'row' },
+          h('span', {}, 'Backup token', h('small', {}, `Added ${date(t.createdAt)}, ${t.usedAt ? `last used ${date(t.usedAt)}` : 'never used'}`)),
+          h('button', { class: 'link', 'aria-label': `Remove the backup token from ${date(t.createdAt)}`, onclick: (e) => attempt(e.currentTarget, removeToken(t)) }, 'Remove'),
+        ),
+      ),
+    ),
+    make,
+    tokenSpot,
     action('Sign out', 'ghost', signOut),
     back(),
   );

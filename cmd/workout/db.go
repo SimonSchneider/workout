@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS challenges (
 	name       TEXT NOT NULL,    -- of a new user
 	expires_at INTEGER NOT NULL
 );
+-- What lets a program download a person's records, see export.go.
+CREATE TABLE IF NOT EXISTS backup_tokens (
+	hash       BLOB PRIMARY KEY,
+	id         TEXT NOT NULL UNIQUE, -- to name it by, as the token itself is secret
+	user_id    INTEGER NOT NULL REFERENCES users(id),
+	created_at INTEGER NOT NULL,
+	used_at    INTEGER NOT NULL      -- 0 if it never was
+);
 -- Links that add a passkey to an account, or invite someone to a new one.
 CREATE TABLE IF NOT EXISTS links (
 	hash       BLOB PRIMARY KEY,
