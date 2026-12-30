@@ -290,7 +290,11 @@ func (a *app) account(r *http.Request, _ http.ResponseWriter) (any, error) {
 		return nil, err
 	}
 	passkeys, err := a.listPasskeys(r.Context(), id)
-	return object{"name": name, "canUsePasskeys": a.passkeys != nil, "canInvite": a.passkeys != nil && a.inviteOnly && owner, "passkeys": passkeys}, err
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := a.listBackupTokens(r.Context(), id)
+	return object{"name": name, "backupTokens": tokens, "canUsePasskeys": a.passkeys != nil, "canInvite": a.passkeys != nil && a.inviteOnly && owner, "passkeys": passkeys}, err
 }
 
 func (a *app) removePasskey(r *http.Request, _ http.ResponseWriter) (any, error) {

@@ -158,6 +158,13 @@ try {
   assert.equal((await kim.sync(scope, 0)).status, 409);
   console.log('ok  keeps the workouts of a second account apart');
 
+  const { token } = (await sam.request('POST', '/auth/backup-tokens')).json();
+  const backup = await fetch(`${origin}/api/backup`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(backup.status, 200);
+  assert.equal((await backup.json()).records.length, 1202);
+  assert.equal((await fetch(`${origin}/api/backup`)).status, 401);
+  console.log('ok  hands out a backup');
+
   await worker.stop();
   worker = await startWorker({ WORKOUT_RECOVER: 'Sam', WORKOUT_SIGNUP: 'invite' });
   assert.equal((await browser().create({ signUp: true, name: 'Eve' })).status, 422, 'sign-up is closed');

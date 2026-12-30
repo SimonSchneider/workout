@@ -123,6 +123,7 @@ func (a *app) handler(web fs.FS) http.Handler {
 	mux.HandleFunc("GET /auth/account.json", answer(a.account))
 	mux.HandleFunc("POST /auth/logout", a.logout)
 	mux.HandleFunc("POST /api/sync", a.sync)
+	a.backupRoutes(mux)
 	mux.Handle("GET /", static(web))
 	// Refuses state-changing requests that come from other sites.
 	return http.NewCrossOriginProtection().Handler(mux)
